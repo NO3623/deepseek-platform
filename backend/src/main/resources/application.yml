@@ -1,0 +1,61 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+spring:
+  application:
+    name: dsh-platform
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/dsh_platform}
+    username: ${DB_USER:dsh}
+    password: ${DB_PASSWORD:dsh}
+    hikari:
+      maximum-pool-size: 20
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 200MB
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+platform:
+  data-dir: ${PLATFORM_DATA_DIR:./data}
+  admin-token: ${PLATFORM_ADMIN_TOKEN:change-me-admin-token}
+  proxy:
+    signing-secret: ${PROXY_SIGNING_SECRET:change-me-proxy-secret}
+    admin-url: ${LLM_PROXY_ADMIN_URL:http://llm-proxy:8081}
+  runtime:
+    mode: ${PLATFORM_RUNTIME_MODE:docker}
+    image: ${DSH_RUNTIME_IMAGE:dsh-runtime:0.2.2-rc.1}
+    network: ${PLATFORM_DOCKER_NETWORK:dsh-internal}
+    docker-bin: ${PLATFORM_DOCKER_BIN:docker}
+    data-mount: ${PLATFORM_DATA_MOUNT:/data}
+    data-volume: ${PLATFORM_DATA_VOLUME:}
+    session-user: ${PLATFORM_SESSION_UID:1000:1000}
+    memory: ${PLATFORM_SESSION_MEMORY:2g}
+    cpus: ${PLATFORM_SESSION_CPUS:2}
+    pids-limit: 256
+    startup-timeout-seconds: 90
+    idle-timeout-minutes: ${PLATFORM_IDLE_TIMEOUT_MINUTES:30}
+    max-concurrent-global: 8
+    max-concurrent-per-user: 2
+    model: ${DSH_MODEL:deepseek-flash}
+    provider: ${DSH_PROVIDER:deepseek-official}
+    llm-base-url: ${DSH_LLM_BASE_URL:}
+    local:
+      node-bin: ${PLATFORM_LOCAL_NODE:node}
+      dsh-bin: ${PLATFORM_LOCAL_DSH:}
+
+logging:
+  level:
+    com.dsh.platform: INFO
+    com.dsh.platform.runtime: DEBUG

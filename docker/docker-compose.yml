@@ -1,0 +1,105 @@
+name: dsh-platform
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-dsh_platform}
+      POSTGRES_USER: ${DB_USER:-dsh}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-dsh}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-dsh} -d ${DB_NAME:-dsh_platform}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - platform
+
+  llm-proxy:
+    build: ../llm-proxy
+    restart: unless-stopped
+    environment:
+      PROXY_PORT: 8081
+      JAVA_TOOL_OPTIONS: -Xmx256m
+      PROXY_SIGNING_SECRET: ${PROXY_SIGNING_SECRET:?set PROXY_SIGNING_SECRET}
+      PLATFORM_ADMIN_TOKEN: ${PLATFORM_ADMIN_TOKEN:?set PLATFORM_ADMIN_TOKEN}
+      LLM_UPSTREAM: ${LLM_UPSTREAM:-https://api.deepseek.com/anthropic}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?set DEEPSEEK_API_KEY}
+    networks:
+      - platform
+      - dsh-internal
+
+  backend:
+    build: ../backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8080
+      JAVA_TOOL_OPTIONS: -Xmx512m
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-dsh_platform}
+      DB_USER: ${DB_USER:-dsh}
+      DB_PASSWORD: ${DB_PASSWORD:-dsh}
+      PLATFORM_ADMIN_TOKEN: ${PLATFORM_ADMIN_TOKEN:?set PLATFORM_ADMIN_TOKEN}
+      PROXY_SIGNING_SECRET: ${PROXY_SIGNING_SECRET:?set PROXY_SIGNING_SECRET}
+      PLATFORM_DATA_DIR: /data
+      PLATFORM_RUNTIME_MODE: docker
+      DSH_RUNTIME_IMAGE: ${DSH_RUNTIME_IMAGE:-dsh-runtime:0.2.2-rc.1}
+      PLATFORM_DOCKER_NETWORK: dsh-internal
+      PLATFORM_DATA_MOUNT: /data
+      PLATFORM_DATA_VOLUME: dsh-platform_platform-data
+      DSH_LLM_BASE_URL: http://llm-proxy:8081/anthropic
+      DSH_MODEL: ${DSH_MODEL:-deepseek-flash}
+      PLATFORM_SESSION_MEMORY: ${PLATFORM_SESSION_MEMORY:-2g}
+      PLATFORM_SESSION_CPUS: ${PLATFORM_SESSION_CPUS:-2}
+      PLATFORM_IDLE_TIMEOUT_MINUTES: ${PLATFORM_IDLE_TIMEOUT_MINUTES:-30}
+      DOCKER_HOST: tcp://socket-proxy:2375
+    volumes:
+      - platform-data:/data
+    networks:
+      - platform
+      - dsh-internal
+
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.2
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      NETWORKS: 1
+      VOLUMES: 1
+      POST: 1
+      DELETE: 1
+      EXEC: 0
+      BUILD: 0
+      COMMIT: 0
+      SWARM: 0
+      SYSTEM: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - platform
+
+  nginx:
+    build: ../frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    networks:
+      - platform
+
+volumes:
+  pgdata:
+  platform-data:
+
+networks:
+  platform:
+  dsh-internal:
+    name: dsh-internal
+    internal: true

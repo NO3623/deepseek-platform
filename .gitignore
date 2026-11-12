@@ -1,0 +1,27 @@
+# Build output
+**/target/
+frontend/node_modules/
+frontend/dist/
+
+# Local tooling (Maven download, caches)
+.tools/
+
+# Secrets and local state
+docker/.env
+.env
+*.local
+data/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+*.pid
+data/
+data-dev/

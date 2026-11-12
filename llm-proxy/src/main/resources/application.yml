@@ -1,0 +1,22 @@
+server:
+  port: ${PROXY_PORT:8081}
+  shutdown: graceful
+
+spring:
+  application:
+    name: dsh-llm-proxy
+  mvc:
+    async:
+      request-timeout: 600000
+
+proxy:
+  signing-secret: ${PROXY_SIGNING_SECRET:change-me-proxy-secret}
+  admin-token: ${PLATFORM_ADMIN_TOKEN:}
+  upstream: ${LLM_UPSTREAM:https://api.deepseek.com/anthropic}
+  api-key: ${DEEPSEEK_API_KEY:}
+  connect-timeout-seconds: 20
+  request-timeout-seconds: 900
+
+logging:
+  level:
+    com.dsh.proxy: INFO
