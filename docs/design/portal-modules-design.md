@@ -1,0 +1,143 @@
+# 门户模块设计：凭证、归档、回归与预留页面
+
+- 状态：已实施（阶段一）
+- 关联：`docs/design/agent-workflow-design.md`
+- 目标：在现有 SQL 工作台上增加统一左侧导航，形成“凭证配置 → 智能测试 → 归档 → 回归计划 → 执行历史”的可追溯闭环，并为沙箱执行、运营统计保留页面入口。
+
+## 1. 导航与信息架构
+
+| 菜单 | 路由 | 实施状态 | 说明 |
+|---|---|---|---|
+| 凭证配置 | `/credentials` | 已实现 | 用户自定义大模型 Token、SSH 公钥 |
+| 智能测试 | `/test` | 已实现并增强 | 现有工作台 + 测试工作流 + 产物归档 |
+| 回归测试 | `/regression` | 已实现（dry-run） | 归档引用、执行计划、通知配置、计划与执行历史 |
+| 沙箱执行 | `/sandbox` | 占位页 | 后续接入隔离执行器、只读断言执行 |
+| 运营统计 | `/operations` | 占位页 | 后续接入趋势、覆盖率、失败聚类 |
+
+`/` 重定向到 `/test`；`/admin` 保持独立管理页；`/u/<token>` 登录入口和 Cookie 机制不变。
+
+应用级顶部导航由 `AppShell` 提供，默认只显示图标，当前页面所在项默认展开图标和文字，其余项在鼠标悬浮时展开；智能测试页面保留原有三栏布局，仅把认证与初始化上提到 Shell。
+
+## 2. 凭证配置
+
+### 2.1 大模型 Token
+
+- 每个用户一条有效凭证，按 `user_id` 唯一。
+- 字段：`provider`、`base_url`、`model`、`key_hint`、`secret_cipher`、`updated_at`。
+- 写入时用 AES-256-GCM 加密，密钥来自 `platform.credentials.encryption-key`；未配置时回退到 `platform.proxy.signing-secret` 的 SHA-256 派生值并向日志告警。
+- 读取接口只返回 `keyHint`（形如 `sk-***abcd`）、供应商和更新时间，**不返回明文或密文**。
+- 密文格式：`base64(iv):base64(ciphertext+tag)`，每次加密使用新的 12 字节随机 IV。
+- 该 Token 当前只作为用户级配置保存，尚未注入真实 DSH 调用链路；在页面和文档中明确标注。
+
+### 2.2 SSH 公钥
+
+- 支持多条，按 `(user_id, fingerprint)` 唯一。
+- 只接收公钥，不接收私钥。
+- 校验：算法前缀必须是 OpenSSH 支持类型（`ssh-rsa`、`ssh-ed25519`、`ecdsa-sha2-*`、`sk-*`），Base64 必须可解码。
+- 指纹按 OpenSSH 规则计算：`SHA256:` + Base64(SHA-256(公钥 blob))，去掉补位 `=`。
+- 删除按用户隔离；接口不返回私钥相关内容。
+
+## 3. 智能测试归档
+
+### 3.1 归档来源
+
+归档只能由**已确认**的工作流产物生成：
+
+- 最新 `TEST_POINTS` 产物必须是 `APPROVED`；
+- 最新 `ASSERTIONS` 产物必须是 `APPROVED`；
+- 断言到测试要点的引用必须仍然成立。
+
+归档是**不可变快照**：保存产物 ID、版本、内容哈希和完整 JSON 内容。之后工作流继续修订，不会改变既有归档。
+
+### 3.2 数据模型
+
+`test_archives` 关键字段：
+
+- `workflow_run_id`、`session_id`：来源追溯；
+- `target_table`、`target_fields_json`、`sql_dialect`：执行上下文；
+- `points_artifact_id / points_version / points_hash`；
+- `assertions_artifact_id / assertions_version / assertions_hash`；
+- `point_count`、`assertion_count`：列表展示；
+- `snapshot_json`：归档时的完整产物快照；
+- `name` 在用户内唯一，删除被回归计划引用的归档会返回冲突。
+
+### 3.3 交互
+
+- 智能测试工作流详情中出现“归档”按钮，仅在测试要点和断言都已确认时可用。
+- 归档对话框填写名称和说明，成功后提示可到回归测试引用。
+- 回归测试页面直接读取归档库并用于计划配置。
+
+## 4. 回归测试
+
+### 4.1 执行计划
+
+`regression_plans` 字段：
+
+- `archive_id`：引用一个归档快照；
+- `name`（用户内唯一）、`cron_expression`、`timezone`；
+- `enabled`：手动禁用后不再自动触发；
+- `notification_channel`：`NONE | WEBHOOK | EMAIL`；
+- `notification_target_cipher / notification_target_hint`：Webhook URL 或邮箱，加密存储，仅返回脱敏提示；
+- `last_run_at`：调度去重与下次运行时间计算依据。
+
+Cron 采用 Spring 六段式（秒 分 时 日 月 周），兼容用户输入的五段式（自动补 `0 `）。时区默认 `Asia/Shanghai`。
+
+调度器每 30 秒扫描一次启用计划，用“上次运行时间之后的下一个触发点”判断是否到期；触发前先写入 `last_run_at`，避免同一实例重复触发。当前按单实例部署设计。
+
+### 4.2 执行记录
+
+`regression_runs` 字段：
+
+- `plan_id / user_id / archive_id`；
+- `status`：`QUEUED | RUNNING | SUCCEEDED | FAILED | CANCELLED`；
+- `mode`：当前固定 `DRY_RUN`；
+- `trigger_type`：`MANUAL | SCHEDULE`；
+- `summary_json`：断言逐条结果和汇总；
+- `notification_status / notification_message`：通知投递结果；
+- `created_at / started_at / finished_at`。
+
+每次执行都新建记录，不覆盖历史。计划详情展示该计划的全部执行历史，另有全局最近执行列表。
+
+### 4.3 首版执行语义（重要）
+
+当前仓库没有数据库执行器和沙箱，首版回归执行明确为 **dry-run 安全扫描**，不连接任何数据库：
+
+1. 逐条读取归档中的断言；
+2. 校验 SQL 为单条只读语句（`SELECT` / `WITH` 开头）；
+3. 拒绝包含 `INSERT / UPDATE / DELETE / MERGE / DROP / ALTER / CREATE / TRUNCATE / GRANT / CALL / EXECUTE / OVERWRITE` 等写操作关键词的语句；
+4. 输出每条断言的 `PASS（通过安全检查）/ BLOCKED（被拦截）`；
+5. 所有断言通过安全检查时记为 `SUCCEEDED`，任一条被拦截记为 `FAILED`。
+
+页面必须显示“DRY_RUN / 未连接数据库”，不能把安全扫描表述为真实测试通过。真实执行将在沙箱执行模块接入。
+
+### 4.4 通知
+
+- `WEBHOOK`：完成后 POST JSON 摘要到配置地址，连接/读取超时 5 秒，结果写入执行记录。默认拒绝 localhost、回环、私有和链路本地地址以防 SSRF；本地开发可通过 `platform.regression.allow-private-webhooks=true` 放开。
+- `EMAIL`：当前未接入 SMTP，记录为 `NOT_CONFIGURED`，不伪装为已发送。
+- `NONE`：记录为 `SKIPPED`。
+
+## 5. 安全与隔离
+
+- 所有新接口都以 `CurrentUser` 为用户边界，查询必须带 `user_id`。
+- 凭证与通知目标加密存储；列表只返回脱敏信息；密钥不写日志、不进审计详情。
+- 归档和执行记录通过用户校验后才能读取。
+- 关键操作记录审计：凭证保存/删除、归档创建/删除、计划创建/修改/删除、手动触发。
+- 前端对未认证用户统一展示访问链接提示。
+
+## 6. 视觉规范（Stripe 风格）
+
+界面按 Stripe 风格统一为以下令牌（`frontend/src/styles.css`）：
+
+- 主色 `#635bff`，渐变辅助色 `#7a73ff`、`#00d4ff`；标题与正文使用深海军蓝 `#0a2540`，次级文字 `#425466`，浅底 `#f6f9fc`。
+- 标题字体 `Bricolage Grotesque`，正文 `Albert Sans`，均提供系统字体回退；中文回退到系统无衬线字体。
+- 按钮圆角 8px，主按钮带紫色柔和投影；卡片圆角 12px，双层柔和阴影；输入框聚焦时使用紫色 1px 内描边与 3px 光晕。
+- 顶部导航为半透明白底 + 模糊，当前项使用浅紫底和深紫文字；卡片与归档项在 hover 时轻微上浮。
+- 动效统一为 150–250ms ease，避免夸张缩放；表格、弹窗和抽屉沿用同一组圆角与阴影。
+
+## 7. 后续里程碑
+
+1. 将用户模型 Token 接入 llm-proxy 的按用户路由。
+2. SSH 公钥用于沙箱 Git/跳板机访问，需增加用途标签与审批。
+3. 沙箱执行模块实现真实只读断言执行、超时、资源限制和结果证据。
+4. 回归执行支持并行、重试、失败聚类和通知模板。
+5. 运营统计汇总覆盖率、失败趋势、计划稳定性和人工确认耗时。

@@ -48,6 +48,9 @@
         <span v-if="focusJobId" class="legend"><i class="legend-dot table"></i>数据表 {{ flow.tables }}</span>
         <span class="legend"><i class="legend-dot job"></i>SQL 作业 {{ flow.jobs }}</span>
         <el-button link size="small" @click="fitGraph">适应视图</el-button>
+        <el-button link size="small" :disabled="!store.current || !!store.historyRun" @click="workflowVisible = true">
+          测试工作流
+        </el-button>
         <el-button link size="small" :loading="store.sqlLoading" :disabled="!!store.historyRun" @click="refresh">
           刷新
         </el-button>
@@ -92,7 +95,7 @@
         class="flow-canvas"
         @pane-ready="onPaneReady"
       >
-        <Background pattern-color="#dfe6f2" :gap="18" :size="1" />
+        <Background pattern-color="#e3e8ee" :gap="18" :size="1" />
         <Controls />
         <template #node-sql="nodeProps">
           <SqlFlowNode
@@ -145,6 +148,8 @@
         <p class="analysis-note">分析结论来自 SQL 静态解析，不代表 Agent 的实时推理。</p>
       </div>
     </el-drawer>
+
+    <WorkflowPanel v-model="workflowVisible" />
   </div>
 </template>
 
@@ -158,11 +163,13 @@ import { Controls } from '@vue-flow/controls'
 import { usePlatformStore } from '../stores/platform'
 import { formatDateTime } from '../format'
 import SqlFlowNode from './SqlFlowNode.vue'
+import WorkflowPanel from './WorkflowPanel.vue'
 
 const store = usePlatformStore()
 const paneRef = ref(null)
 const fitTimers = new Set()
 const historyVisible = ref(false)
+const workflowVisible = ref(false)
 let flowApi = null
 let paneObserver = null
 let resizeTimer = null
@@ -261,8 +268,8 @@ const analysisTitle = computed(() =>
 function edgeStyle() {
   return {
     type: 'smoothstep',
-    markerEnd: { type: MarkerType.ArrowClosed, color: '#9fb0c9', width: 18, height: 18 },
-    style: { stroke: '#9fb0c9', strokeWidth: 1.6 }
+    markerEnd: { type: MarkerType.ArrowClosed, color: '#c9d4e3', width: 18, height: 18 },
+    style: { stroke: '#c9d4e3', strokeWidth: 1.6 }
   }
 }
 
@@ -416,8 +423,8 @@ function layout(raw) {
     .map((edge) => ({
       ...edge,
       type: 'smoothstep',
-      markerEnd: { type: MarkerType.ArrowClosed, color: '#9fb0c9', width: 18, height: 18 },
-      style: { stroke: '#9fb0c9', strokeWidth: 1.6 }
+      markerEnd: { type: MarkerType.ArrowClosed, color: '#c9d4e3', width: 18, height: 18 },
+      style: { stroke: '#c9d4e3', strokeWidth: 1.6 }
     }))
 
   const adj = new Map(nodes.map((node) => [node.id, []]))
@@ -570,7 +577,7 @@ function layout(raw) {
 }
 
 .execution-item.active {
-  border-color: rgba(77, 107, 254, 0.28);
+  border-color: rgba(99, 91, 255, 0.28);
   background: var(--accent-soft);
 }
 
@@ -660,7 +667,7 @@ function layout(raw) {
   gap: 8px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-soft);
-  background: #f8faff;
+  background: #f6f9fc;
 }
 
 .focus-tag {

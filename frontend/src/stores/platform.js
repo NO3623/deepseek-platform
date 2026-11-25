@@ -30,6 +30,9 @@ export const usePlatformStore = defineStore('platform', {
     sqlLoading: false,
     analysisRuns: [],
     historyRun: null,
+    workflows: [],
+    workflowDetail: null,
+    workflowLoading: false,
     approvals: [],
     optimistic: [],
     todos: [],
@@ -139,6 +142,8 @@ export const usePlatformStore = defineStore('platform', {
         this.approvals = []
         this.analysisRuns = []
         this.historyRun = null
+        this.workflows = []
+        this.workflowDetail = null
         if (this.sessions.length) {
           await this.selectSession(this.sessions[0])
         }
@@ -155,9 +160,11 @@ export const usePlatformStore = defineStore('platform', {
       this.optimistic = []
       this.analysisRuns = []
       this.historyRun = null
+      this.workflows = []
+      this.workflowDetail = null
       this.running = ['RUNNING'].includes(session.status)
       await this.loadSessionData(session.id)
-      await Promise.all([this.refreshSqlFlow(), this.loadAnalysisRuns()])
+      await Promise.all([this.refreshSqlFlow(), this.loadAnalysisRuns(), this.loadWorkflows()])
       this.connect(session.id)
     },
 
@@ -223,6 +230,67 @@ export const usePlatformStore = defineStore('platform', {
           this.analysisRuns = []
         }
       }
+    },
+
+    async loadWorkflows() {
+      if (!this.current) {
+        this.workflows = []
+        this.workflowDetail = null
+        return
+      }
+      const sessionId = this.current.id
+      this.workflowLoading = true
+      try {
+        const workflows = await api.workflows(sessionId)
+        if (!this.current || this.current.id !== sessionId) return
+        this.workflows = workflows
+        if (this.workflowDetail) {
+          const stillExists = workflows.some((workflow) => workflow.id === this.workflowDetail.workflow.id)
+          if (stillExists) {
+            const detail = await api.workflow(this.workflowDetail.workflow.id)
+            if (this.current && this.current.id === sessionId) this.workflowDetail = detail
+          } else {
+            this.workflowDetail = null
+          }
+        } else if (workflows.length) {
+          const detail = await api.workflow(workflows[0].id)
+          if (this.current && this.current.id === sessionId) this.workflowDetail = detail
+        }
+      } finally {
+        this.workflowLoading = false
+      }
+    },
+
+    async selectWorkflow(id) {
+      this.workflowDetail = await api.workflow(id)
+    },
+
+    async createWorkflow(payload) {
+      if (!this.current) return
+      const workflow = await api.createWorkflow({ ...payload, sessionId: this.current.id })
+      await this.loadWorkflows()
+      this.workflowDetail = await api.workflow(workflow.id)
+      return workflow
+    },
+
+    async runWorkflowStage(stage) {
+      if (!this.workflowDetail) return
+      const key = globalThis.crypto?.randomUUID?.() || `wf-${Date.now()}-${Math.random()}`
+      const run = await api.runWorkflowStage(this.workflowDetail.workflow.id, stage, key)
+      await this.loadWorkflows()
+      return run
+    },
+
+    async decideWorkflowArtifact(artifactId, decision, rationale = '') {
+      if (!this.workflowDetail) return
+      await api.decideWorkflowArtifact(this.workflowDetail.workflow.id, artifactId, decision, rationale)
+      await this.loadWorkflows()
+    },
+
+    async reviseWorkflowArtifact(artifactId, content, rationale = '') {
+      if (!this.workflowDetail) return
+      await api.reviseWorkflowArtifact(this.workflowDetail.workflow.id, artifactId, content, rationale)
+      await this.loadWorkflows()
     },
 
     async selectAnalysisRun(runId) {
@@ -328,6 +396,13 @@ export const usePlatformStore = defineStore('platform', {
 
     handleFrame(frame) {
       if (this.historyRun) return
+      if (frame.type === 'workflow.stage') {
+        if (this.workflowDetail?.workflow?.id === frame.workflowId) {
+          this.selectWorkflow(frame.workflowId).catch(() => {})
+        }
+        this.loadWorkflows().catch(() => {})
+        return
+      }
       if (frame.type === 'event' && frame.event) {
         this.appendEvent(frame.event)
         if (['turn/end', 'workspace/changes'].includes(frame.event.type)) {

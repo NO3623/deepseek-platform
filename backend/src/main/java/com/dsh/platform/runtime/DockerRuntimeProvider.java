@@ -92,6 +92,10 @@ public class DockerRuntimeProvider implements AgentRuntimeProvider {
         command.add(runtime.getImage());
         command.add("--profile");
         command.add("sdk");
+        // OpenCode Go is a strict compatible gateway, not the native DeepSeek
+        // endpoint. Omit DeepSeek-only session-log and package-inventory fields.
+        command.add("--patch");
+        command.add("/opt/dsh-platform/opencode-go.patch.yml");
 
         log.info("Starting harness container {} for session {}", containerName, session.getId());
         ProcessBuilder builder = new ProcessBuilder(command);
@@ -136,7 +140,7 @@ public class DockerRuntimeProvider implements AgentRuntimeProvider {
                     "docker 运行时必须配置 platform.runtime.llm-base-url 指向 llm-proxy");
         }
         env.add("DEEPSEEK_BASE_URL=" + runtime.getLlmBaseUrl());
-        env.add("DEEPSEEK_API_KEY=" + proxyTokens.issue(session.getUserId()));
+        env.add("DEEPSEEK_API_KEY=" + proxyTokens.issue(session.getUserId(), session.getId()));
         return env;
     }
 

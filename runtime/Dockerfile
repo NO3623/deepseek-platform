@@ -5,6 +5,7 @@ FROM node:24-slim
 
 ARG DSH_VERSION=0.2.2-rc.1
 ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG DEBIAN_MIRROR=http://mirrors.aliyun.com
 
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY} \
     NPM_CONFIG_FUND=false \
@@ -12,7 +13,11 @@ ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY} \
     PNPM_HOME=/usr/local/bin \
     NARB_DISABLE_NATIVE_CACHE=1
 
-RUN apt-get update \
+RUN sed -i \
+    -e "s|http://deb.debian.org/debian-security|${DEBIAN_MIRROR}/debian-security|g" \
+    -e "s|http://deb.debian.org/debian|${DEBIAN_MIRROR}/debian|g" \
+    /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tini \
     && rm -rf /var/lib/apt/lists/*
 
@@ -35,6 +40,7 @@ ENV DSH_HOME=/data/dsh-home \
     HOME=/tmp
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY opencode-go.patch.yml /opt/dsh-platform/opencode-go.patch.yml
 RUN chmod 0755 /usr/local/bin/entrypoint.sh
 
 WORKDIR /workspace

@@ -23,7 +23,10 @@ public class ProxyTokenVerifier {
         this.secret = signingSecret.getBytes(StandardCharsets.UTF_8);
     }
 
-    public Optional<UUID> verify(String token) {
+    public record Verified(UUID userId, UUID sessionId) {
+    }
+
+    public Optional<Verified> verify(String token) {
         if (token == null || !token.startsWith("pk_")) {
             return Optional.empty();
         }
@@ -33,14 +36,18 @@ public class ProxyTokenVerifier {
             if (dot <= 0) {
                 return Optional.empty();
             }
-            String userId = decoded.substring(0, dot);
+            String payload = decoded.substring(0, dot);
             String signature = decoded.substring(dot + 1);
-            byte[] expected = sign(userId);
+            byte[] expected = sign(payload);
             byte[] provided = Base64.getUrlDecoder().decode(signature);
             if (!MessageDigest.isEqual(expected, provided)) {
                 return Optional.empty();
             }
-            return Optional.of(UUID.fromString(userId));
+            String[] parts = payload.split("\\|", 2);
+            UUID userId = UUID.fromString(parts[0]);
+            UUID sessionId = parts.length > 1 && !parts[1].isBlank()
+                    ? UUID.fromString(parts[1]) : null;
+            return Optional.of(new Verified(userId, sessionId));
         } catch (Exception e) {
             return Optional.empty();
         }

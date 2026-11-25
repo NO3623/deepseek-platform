@@ -46,7 +46,7 @@ public class LocalRuntimeProvider implements AgentRuntimeProvider {
         builder.environment().put("DSH_MAX_TOKENS_AS_SUCCESS", "true");
         if (runtime.getLlmBaseUrl() != null && !runtime.getLlmBaseUrl().isBlank()) {
             builder.environment().put("DEEPSEEK_BASE_URL", runtime.getLlmBaseUrl());
-            builder.environment().put("DEEPSEEK_API_KEY", proxyTokens.issue(session.getUserId()));
+            builder.environment().put("DEEPSEEK_API_KEY", proxyTokens.issue(session.getUserId(), session.getId()));
         }
 
         log.info("Starting local harness for session {} in {}", session.getId(), workspace);

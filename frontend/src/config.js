@@ -1,4 +1,4 @@
-export const APP_NAME = import.meta.env.VITE_APP_NAME || 'DeepSeek 数据加工平台'
+export const APP_NAME = import.meta.env.VITE_APP_NAME || '大数据测试（AI-powered）'
 
 /**
  * Top-bar application catalogue. Replace/extend these entries when the real

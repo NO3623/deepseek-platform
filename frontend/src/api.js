@@ -61,6 +61,56 @@ export const api = {
   decide: (id, requestId, decision) =>
     request(`/api/sessions/${id}/approvals/${requestId}`, { method: 'POST', headers: jsonHeaders, body: JSON.stringify(decision) }),
 
+  workflows: (sessionId) => request(`/api/workflows?sessionId=${encodeURIComponent(sessionId)}`),
+  workflow: (id) => request(`/api/workflows/${id}`),
+  createWorkflow: (payload) =>
+    request('/api/workflows', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) }),
+  runWorkflowStage: (id, stage, idempotencyKey) =>
+    request(`/api/workflows/${id}/stages/${stage}/run`, {
+      method: 'POST',
+      headers: { ...jsonHeaders, 'Idempotency-Key': idempotencyKey },
+      body: '{}'
+    }),
+  decideWorkflowArtifact: (id, artifactId, decision, rationale = '') =>
+    request(`/api/workflows/${id}/artifacts/${artifactId}/${decision}`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ rationale })
+    }),
+  reviseWorkflowArtifact: (id, artifactId, content, rationale = '') =>
+    request(`/api/workflows/${id}/artifacts/${artifactId}/revise`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ content, rationale })
+    }),
+
+  llmCredential: () => request('/api/credentials/llm'),
+  saveLlmCredential: (payload) =>
+    request('/api/credentials/llm', { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(payload) }),
+  deleteLlmCredential: () => request('/api/credentials/llm', { method: 'DELETE' }),
+  sshKeys: () => request('/api/credentials/ssh-keys'),
+  addSshKey: (payload) =>
+    request('/api/credentials/ssh-keys', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) }),
+  deleteSshKey: (id) => request(`/api/credentials/ssh-keys/${id}`, { method: 'DELETE' }),
+
+  archives: (workflowId) =>
+    request(`/api/archives${workflowId ? `?workflowId=${encodeURIComponent(workflowId)}` : ''}`),
+  archive: (id) => request(`/api/archives/${id}`),
+  createArchive: (payload) =>
+    request('/api/archives', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) }),
+  deleteArchive: (id) => request(`/api/archives/${id}`, { method: 'DELETE' }),
+
+  regressionPlans: () => request('/api/regression/plans'),
+  createRegressionPlan: (payload) =>
+    request('/api/regression/plans', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) }),
+  updateRegressionPlan: (id, payload) =>
+    request(`/api/regression/plans/${id}`, { method: 'PATCH', headers: jsonHeaders, body: JSON.stringify(payload) }),
+  deleteRegressionPlan: (id) => request(`/api/regression/plans/${id}`, { method: 'DELETE' }),
+  runRegressionPlan: (id) => request(`/api/regression/plans/${id}/run`, { method: 'POST' }),
+  regressionPlanRuns: (id) => request(`/api/regression/plans/${id}/runs`),
+  regressionRuns: (limit = 50) => request(`/api/regression/runs?limit=${limit}`),
+  regressionRun: (id) => request(`/api/regression/runs/${id}`),
+
   adminUsers: (token) => request('/api/admin/users', { headers: adminHeaders(token) }),
   adminCreateUser: (token, payload) =>
     request('/api/admin/users', { method: 'POST', headers: adminHeaders(token, jsonHeaders), body: JSON.stringify(payload) }),

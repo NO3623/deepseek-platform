@@ -15,9 +15,14 @@ function reasoningText(message) {
     return ''
   }
   return content
-    .filter((block) => block && block.type === 'reasoning')
-    .map((block) => block.text || '')
+    .filter((block) => block && (block.type === 'reasoning' || block.type === 'thinking'))
+    .map((block) => block.text || block.thinking || '')
     .join('')
+}
+
+function hasToolCall(message) {
+  const content = Array.isArray(message) ? message : message && message.content
+  return Array.isArray(content) && content.some((block) => block && block.type === 'tool-call')
 }
 
 function parseArguments(raw) {
@@ -71,10 +76,30 @@ function isUserAuthored(data) {
 export function projectChat(events, approvals = [], optimistic = []) {
   const items = []
   const tools = new Map()
+  const turnStarts = new Map()
   let lastTool = null
+  let workflowTurn = false
+  let activeTurn = null
 
   for (const event of events) {
     const data = event.data || {}
+    if (event.type === 'user/message' && isUserAuthored(data)) {
+      const text = contentText(data.message || data.content)
+      if (text.startsWith('[[WORKFLOW_STAGE:')) {
+        workflowTurn = true
+        continue
+      }
+      if (workflowTurn) workflowTurn = false
+    }
+    if (workflowTurn) {
+      if (event.type === 'turn/end') workflowTurn = false
+      continue
+    }
+    if (event.type === 'turn/start') {
+      activeTurn = data.turn ?? activeTurn
+      if (activeTurn != null) turnStarts.set(String(activeTurn), event.time)
+      continue
+    }
     switch (event.type) {
       case 'user/message': {
         if (!isUserAuthored(data)) {
@@ -82,7 +107,15 @@ export function projectChat(events, approvals = [], optimistic = []) {
         }
         const text = contentText(data.message || data.content)
         if (text) {
-          items.push({ id: `u-${event.seq}`, kind: 'user', text, time: event.time })
+          const turn = data.turn ?? activeTurn
+          items.push({
+            id: `u-${event.seq}`,
+            kind: 'user',
+            text,
+            time: event.time,
+            turn,
+            turnStartedAt: turn == null ? null : turnStarts.get(String(turn)) ?? null
+          })
         }
         break
       }
@@ -95,8 +128,11 @@ export function projectChat(events, approvals = [], optimistic = []) {
             kind: 'assistant',
             text,
             reasoning,
+            hasToolCall: hasToolCall(data.message),
             interrupted: Boolean(data.interrupted),
             time: event.time,
+            turn: data.turn ?? activeTurn,
+            step: data.step,
             last: false
           })
         }
@@ -113,7 +149,9 @@ export function projectChat(events, approvals = [], optimistic = []) {
           status: 'running',
           result: '',
           error: '',
-          time: event.time
+          time: event.time,
+          turn: data.turn ?? activeTurn,
+          step: data.step
         }
         items.push(item)
         tools.set(item.callId, item)
@@ -135,7 +173,8 @@ export function projectChat(events, approvals = [], optimistic = []) {
             id: `tr-${event.seq}`,
             kind: 'notice',
             text: contentText(data.message) || (data.error && data.error.code) || '工具返回结果',
-            time: event.time
+            time: event.time,
+            turn: data.turn ?? activeTurn
           })
         }
         break
@@ -147,16 +186,33 @@ export function projectChat(events, approvals = [], optimistic = []) {
             id: `w-${event.seq}`,
             kind: 'notice',
             text: `工作区更新：${changes.map((c) => c.path || c.name || c).join('、')}`,
-            time: event.time
+            time: event.time,
+            turn: data.turn ?? activeTurn
           })
         }
         break
       }
       case 'turn/end': {
         const reason = data.reason && typeof data.reason === 'object' ? data.reason.kind : data.reason
+        const turn = data.turn ?? activeTurn
+        items.push({
+          id: `turn-end-${event.seq}`,
+          kind: 'turn-end',
+          turn,
+          startedAt: turn == null ? null : turnStarts.get(String(turn)) ?? null,
+          time: event.time,
+          reason: reason || 'completed'
+        })
         if (reason && reason !== 'completed') {
-          items.push({ id: `e-${event.seq}`, kind: 'notice', text: `本轮结束：${reason}`, time: event.time })
+          items.push({
+            id: `e-${event.seq}`,
+            kind: 'notice',
+            turn,
+            text: `本轮结束：${reason}`,
+            time: event.time
+          })
         }
+        if (turn === activeTurn) activeTurn = null
         break
       }
       default:
@@ -188,6 +244,104 @@ export function projectChat(events, approvals = [], optimistic = []) {
   }
 
   return items
+}
+
+const TURN_KINDS = new Set(['assistant', 'tool'])
+
+/**
+ * Merges consecutive assistant/tool parts into one visual turn so a single
+ * prompt does not render as several separate AI messages.
+ */
+export function groupAssistantTurns(items) {
+  const result = []
+  const turnStarts = new Map()
+  let turn = null
+  const flush = () => {
+    if (turn) {
+      const answers = turn.parts.filter((part) =>
+        part.kind === 'assistant' && part.text && !part.hasToolCall
+      )
+      const finalAnswer = answers.length ? answers[answers.length - 1] : null
+      const processParts = turn.parts.filter((part) => part !== finalAnswer && part.kind !== 'turn-end')
+      if (finalAnswer?.reasoning) {
+        processParts.push({
+          ...finalAnswer,
+          id: `${finalAnswer.id}-reasoning`,
+          text: '',
+          time: finalAnswer.time
+        })
+      }
+      const tools = turn.parts.flatMap((part) =>
+        part.kind === 'tool' ? [part]
+          : part.kind === 'tool-group' ? part.tools
+            : []
+      )
+      const processReplies = processParts.filter((part) =>
+        part.kind === 'assistant' && Boolean(part.text)
+      ).length
+      const subagents = tools.filter((tool) =>
+        /subagent|delegate|spawn.agent/i.test(String(tool.name || ''))
+      ).length
+      const normalTools = tools.length - subagents
+      const end = [...turn.parts].reverse().find((part) => part.kind === 'turn-end')
+      const elapsedMs = end?.startedAt != null
+        ? Math.max(0, Number(end.time) - Number(end.startedAt))
+        : end && turn.startedAt != null
+          ? Math.max(0, Number(end.time) - Number(turn.startedAt))
+          : null
+      result.push(turn)
+      Object.assign(turn, {
+        finalAnswer,
+        processParts,
+        completed: Boolean(end),
+        endReason: end?.reason || null,
+        startedAt: turn.startedAt ?? end?.startedAt ?? turn.time,
+        endedAt: end?.time ?? null,
+        elapsedMs,
+        toolCount: normalTools,
+        subagentCount: subagents,
+        processReplyCount: processReplies,
+        foldable: Boolean(end && end.reason === 'completed' && finalAnswer)
+      })
+      turn = null
+    }
+  }
+  for (const item of items) {
+    if (item.kind === 'user' && item.turn != null && item.turnStartedAt != null) {
+      turnStarts.set(String(item.turn), item.turnStartedAt)
+    }
+    const isAssistantPart = TURN_KINDS.has(item.kind)
+      || item.kind === 'turn-end'
+      || (item.kind === 'notice' && turn)
+    if (isAssistantPart) {
+      const itemTurn = item.turn == null ? null : String(item.turn)
+      if (turn && itemTurn != null && turn.turn != null && turn.turn !== itemTurn) {
+        flush()
+      }
+      if (!turn) {
+        turn = {
+          id: `turn-${item.id}`,
+          kind: 'assistant-turn',
+          parts: [],
+          time: item.time,
+          turn: itemTurn,
+          startedAt: item.kind === 'turn-end'
+            ? item.startedAt
+            : (itemTurn != null ? turnStarts.get(itemTurn) : null) ?? item.time
+        }
+      }
+      turn.parts.push(item)
+      turn.time = item.time
+      if (item.kind === 'user' && item.turnStartedAt != null) turn.startedAt = item.turnStartedAt
+      if (turn.startedAt == null && item.kind !== 'turn-end') turn.startedAt = item.time
+      if (item.kind === 'turn-end' && item.startedAt != null) turn.startedAt = item.startedAt
+      continue
+    }
+    flush()
+    result.push(item)
+  }
+  flush()
+  return result
 }
 
 export function projectTodos(events) {
