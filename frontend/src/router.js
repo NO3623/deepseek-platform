@@ -6,10 +6,12 @@ import RegressionView from './views/RegressionView.vue'
 import SandboxView from './views/SandboxView.vue'
 import OperationsView from './views/OperationsView.vue'
 import AdminView from './views/AdminView.vue'
+import LoginView from './views/LoginView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/login', name: 'login', component: LoginView },
     {
       path: '/',
       component: AppShell,

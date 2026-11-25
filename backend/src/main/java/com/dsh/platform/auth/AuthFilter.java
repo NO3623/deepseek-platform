@@ -26,6 +26,8 @@ public class AuthFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         return path.startsWith("/u/")
                 || path.startsWith("/api/admin/")
+                || path.equals("/api/auth/login")
+                || path.equals("/api/auth/logout")
                 || path.startsWith("/actuator/")
                 || path.equals("/api/health")
                 || "OPTIONS".equalsIgnoreCase(request.getMethod());
@@ -40,10 +42,23 @@ public class AuthFilter extends OncePerRequestFilter {
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.getWriter().write("{\"error\":\"unauthorized\",\"message\":\"访问令牌无效或已撤销\"}");
+            response.getWriter().write("{\"error\":\"unauthorized\",\"message\":\"登录状态已失效，请重新登录\"}");
             return;
         }
-        CurrentUser.set(user.get().getId(), user.get().getDisplayName());
+        UserEntity authenticatedUser = user.get();
+        String path = request.getRequestURI();
+        if (authenticatedUser.isMustChangePassword()
+                && path.startsWith("/api/")
+                && !path.equals("/api/me")
+                && !path.equals("/api/auth/change-password")) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            response.getWriter().write("{\"error\":\"password_change_required\","
+                    + "\"message\":\"首次登录请先修改临时密码\"}");
+            return;
+        }
+        CurrentUser.set(authenticatedUser.getId(), authenticatedUser.getDisplayName());
         try {
             chain.doFilter(request, response);
         } finally {
@@ -52,20 +67,16 @@ public class AuthFilter extends OncePerRequestFilter {
     }
 
     public static String readToken(HttpServletRequest request) {
+        return readCookieToken(request);
+    }
+
+    public static String readCookieToken(HttpServletRequest request) {
         if (request.getCookies() != null) {
             for (Cookie cookie : request.getCookies()) {
                 if (AccessTokenService.COOKIE_NAME.equals(cookie.getName()) && cookie.getValue() != null) {
                     return cookie.getValue();
                 }
             }
-        }
-        String header = request.getHeader("X-Platform-Token");
-        if (header != null && !header.isBlank()) {
-            return header.trim();
-        }
-        String query = request.getParameter("t");
-        if (query != null && !query.isBlank()) {
-            return query.trim();
         }
         return null;
     }

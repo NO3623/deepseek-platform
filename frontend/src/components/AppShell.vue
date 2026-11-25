@@ -24,15 +24,16 @@
 
       <div class="header-right">
         <span class="header-user">{{ store.me?.displayName || '未登录' }}</span>
+        <el-button v-if="store.me" link class="header-logout" @click="logout">退出登录</el-button>
         <router-link to="/admin" class="header-admin">管理后台</router-link>
       </div>
     </header>
 
     <main class="shell-main">
       <div v-if="store.authError" class="auth-wall">
-        <el-result icon="warning" title="需要专属访问链接" :sub-title="store.authError">
+        <el-result icon="warning" title="需要登录" :sub-title="store.authError">
           <template #extra>
-            <p class="hint">请向管理员获取形如 <code>/u/&lt;token&gt;</code> 的访问链接。</p>
+            <el-button type="primary" @click="goLogin">使用账号登录</el-button>
           </template>
         </el-result>
       </div>
@@ -43,10 +44,13 @@
 
 <script setup>
 import { onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { Aim, Box, Key, RefreshRight, TrendCharts } from '@element-plus/icons-vue'
+import { api } from '../api'
 import { usePlatformStore } from '../stores/platform'
 
 const store = usePlatformStore()
+const router = useRouter()
 
 const items = [
   { path: '/credentials', label: '凭证配置', icon: Key },
@@ -56,9 +60,26 @@ const items = [
   { path: '/operations', label: '运营统计', icon: TrendCharts }
 ]
 
-onMounted(() => {
-  if (!store.ready) store.bootstrap()
+onMounted(async () => {
+  if (!store.ready || !store.me) await store.bootstrap()
+  if (store.me?.mustChangePassword) {
+    router.replace('/login?force=1')
+  }
 })
+
+function goLogin() {
+  router.push({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
+}
+
+async function logout() {
+  try {
+    await api.logout()
+  } catch {
+    // Always leave the authenticated shell even when the session has expired.
+  }
+  store.clearAccountState()
+  router.replace('/login')
+}
 </script>
 
 <style scoped>
@@ -204,6 +225,16 @@ onMounted(() => {
   color: #6b7c93;
   font-size: 12px;
   white-space: nowrap;
+}
+
+.header-logout {
+  padding: 0;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.header-logout:hover {
+  color: var(--accent-strong);
 }
 
 .header-admin {

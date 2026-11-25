@@ -176,7 +176,7 @@ docker compose logs --tail=100 backend
 docker compose logs --tail=100 nginx
 ```
 
-通过浏览器打开 `http://<内网主机名或IP>:8080/`。管理后台为 `/admin`，管理员认证使用 `.env` 中的 `PLATFORM_ADMIN_TOKEN`。在管理后台创建用户并生成专属 `/u/<token>` 访问链接；该链接是 bearer 凭证，只通过受控渠道交付，不要写入工单或公共日志。
+通过浏览器打开 `http://<内网主机名或IP>:8080/`。管理后台为 `/admin`，管理员认证使用 `.env` 中的 `PLATFORM_ADMIN_TOKEN`。在管理后台创建用户，安全交付一次性临时密码；用户前往 `/login` 使用用户名和临时密码登录，首次登录必须修改密码。平台不再用可转发的 `/u/<token>` 作为用户登录入口。
 
 Mock 模式下创建会话并发送一条短消息，确认 UI、事件流和工作流页面正常。完成后若要联调真实模型，按 4.2 节改为 `docker` 模式并重建 backend 容器：
 

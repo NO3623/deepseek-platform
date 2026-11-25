@@ -26,6 +26,7 @@ services:
       JAVA_TOOL_OPTIONS: -Xmx256m
       PROXY_SIGNING_SECRET: ${PROXY_SIGNING_SECRET:?set PROXY_SIGNING_SECRET}
       PLATFORM_ADMIN_TOKEN: ${PLATFORM_ADMIN_TOKEN:?set PLATFORM_ADMIN_TOKEN}
+      PLATFORM_BACKEND_URL: http://backend:8080
       # OpenCode Go (preferred) or a legacy DeepSeek key. Never enters user containers.
       LLM_API_KEY: ${LLM_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}

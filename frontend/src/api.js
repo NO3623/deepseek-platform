@@ -11,7 +11,7 @@ export class ApiError extends Error {
 async function request(path, options = {}) {
   const response = await fetch(path, { credentials: 'include', ...options })
   if (response.status === 401) {
-    throw new ApiError(401, '访问令牌无效或已失效，请使用管理员提供的专属链接进入', 'unauthorized')
+    throw new ApiError(401, '登录状态已失效，请使用账号重新登录', 'unauthorized')
   }
   if (!response.ok) {
     let payload = {}
@@ -38,6 +38,11 @@ function adminHeaders(adminToken, extra = {}) {
 
 export const api = {
   me: () => request('/api/me'),
+  login: (payload) =>
+    request('/api/auth/login', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) }),
+  changePassword: (payload) =>
+    request('/api/auth/change-password', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) }),
+  logout: () => request('/api/auth/logout', { method: 'POST' }),
 
   listFiles: (keyword) => request(`/api/files${keyword ? `?keyword=${encodeURIComponent(keyword)}` : ''}`),
   uploadFiles: (files, onProgress) => uploadWithProgress('/api/files', files, onProgress),
@@ -119,13 +124,18 @@ export const api = {
   regressionRun: (id) => request(`/api/regression/runs/${id}`),
 
   adminUsers: (token) => request('/api/admin/users', { headers: adminHeaders(token) }),
+  adminUserUsage: (token, userId, days = 30) =>
+    request(`/api/admin/users/${userId}/usage?days=${days}`, { headers: adminHeaders(token) }),
   adminCreateUser: (token, payload) =>
     request('/api/admin/users', { method: 'POST', headers: adminHeaders(token, jsonHeaders), body: JSON.stringify(payload) }),
-  adminTokens: (token, userId) => request(`/api/admin/users/${userId}/tokens`, { headers: adminHeaders(token) }),
-  adminIssueToken: (token, userId, label) =>
-    request(`/api/admin/users/${userId}/tokens`, { method: 'POST', headers: adminHeaders(token, jsonHeaders), body: JSON.stringify({ label }) }),
-  adminRevokeToken: (token, tokenId) =>
-    request(`/api/admin/tokens/${tokenId}/revoke`, { method: 'POST', headers: adminHeaders(token) }),
+  adminResetCredentials: (token, userId, payload) =>
+    request(`/api/admin/users/${userId}/credentials`, {
+      method: 'PUT', headers: adminHeaders(token, jsonHeaders), body: JSON.stringify(payload)
+    }),
+  adminSetUserStatus: (token, userId, status) =>
+    request(`/api/admin/users/${userId}/status`, {
+      method: 'PATCH', headers: adminHeaders(token, jsonHeaders), body: JSON.stringify({ status })
+    }),
   adminSessions: (token) => request('/api/admin/sessions', { headers: adminHeaders(token) }),
   adminAudit: (token) => request('/api/admin/audit', { headers: adminHeaders(token) }),
   adminStats: (token) => request('/api/admin/stats', { headers: adminHeaders(token) }),

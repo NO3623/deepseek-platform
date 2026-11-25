@@ -1,14 +1,15 @@
 package com.dsh.platform.web;
 
-import com.dsh.platform.auth.AccessTokenService;
 import com.dsh.platform.auth.AdminGuard;
-import com.dsh.platform.domain.AccessTokenEntity;
 import com.dsh.platform.domain.ChatSession;
 import com.dsh.platform.domain.SessionStatus;
 import com.dsh.platform.domain.UserEntity;
+import com.dsh.platform.portal.LlmUsageDtos;
+import com.dsh.platform.portal.LlmUsageService;
 import com.dsh.platform.repo.AuditLogRepository;
 import com.dsh.platform.repo.SessionRepository;
 import com.dsh.platform.repo.UserRepository;
+import com.dsh.platform.service.AccountService;
 import com.dsh.platform.service.AuditService;
 import com.dsh.platform.service.UserService;
 import com.dsh.platform.web.dto.Dtos;
@@ -33,20 +34,21 @@ public class AdminController {
     private final SessionRepository sessionRepository;
     private final AuditLogRepository auditLogRepository;
     private final com.dsh.platform.repo.SessionEventRepository eventRepository;
-    private final AccessTokenService accessTokenService;
     private final AuditService auditService;
     private final com.dsh.platform.service.LlmProxyAdminClient llmProxyAdminClient;
+    private final LlmUsageService llmUsageService;
+    private final AccountService accountService;
 
     @GetMapping("/users")
     public List<Map<String, Object>> users(HttpServletRequest request) {
         adminGuard.check(request);
         List<Map<String, Object>> result = new ArrayList<>();
+        Map<UUID, Long> tokenUsage30d = llmUsageService.totalsByUserForLast30Days();
         for (UserEntity user : userService.list()) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("user", Dtos.UserView.of(user));
-            row.put("activeTokens", userService.tokens(user.getId()).stream()
-                    .filter(t -> t.getRevokedAt() == null).count());
             row.put("sessions", sessionRepository.findByUserIdOrderByLastActiveAtDesc(user.getId()).size());
+            row.put("tokenUsage30d", tokenUsage30d.getOrDefault(user.getId(), 0L));
             result.add(row);
         }
         return result;
@@ -55,44 +57,50 @@ public class AdminController {
     @PostMapping("/users")
     public Dtos.UserCreated createUser(@RequestBody Dtos.CreateUserRequest body, HttpServletRequest request) {
         adminGuard.check(request);
-        UserEntity user = userService.create(body.displayName(), body.maxConcurrent());
-        AccessTokenService.IssuedToken token = userService.issueToken(user.getId(), "初始访问链接");
-        auditService.log(null, "admin.user.create", user.getId().toString(), user.getDisplayName(), request);
-        return new Dtos.UserCreated(Dtos.UserView.of(user), token.raw(), "/u/" + token.raw());
+        AccountService.IssuedCredentials issued =
+                accountService.create(body.displayName(), body.username(), body.maxConcurrent());
+        UserEntity user = issued.user();
+        auditService.log(null, "admin.user.create", user.getId().toString(),
+                user.getUsername(), request);
+        return new Dtos.UserCreated(Dtos.UserView.of(user), issued.temporaryPassword());
     }
 
-    @PostMapping("/users/{id}/tokens")
-    public Map<String, Object> issueToken(@PathVariable UUID id, @RequestBody(required = false) Dtos.CreateTokenRequest body,
-                                          HttpServletRequest request) {
+    @PutMapping("/users/{id}/credentials")
+    public Dtos.UserCredentialsIssued resetCredentials(@PathVariable UUID id,
+                                                       @RequestBody Dtos.UserCredentialsRequest body,
+                                                       HttpServletRequest request) {
         adminGuard.check(request);
-        AccessTokenService.IssuedToken token = userService.issueToken(id,
-                body == null ? null : body.label());
-        auditService.log(null, "admin.token.issue", id.toString(), token.prefix(), request);
-        return Map.of("id", token.id(), "token", token.raw(), "entryPath", "/u/" + token.raw());
+        AccountService.IssuedCredentials issued = accountService.resetCredentials(id, body.username());
+        auditService.log(null, "admin.user.credentials.reset", id.toString(),
+                issued.user().getUsername(), request);
+        return new Dtos.UserCredentialsIssued(
+                Dtos.UserView.of(issued.user()), issued.temporaryPassword());
     }
 
-    @GetMapping("/users/{id}/tokens")
-    public List<Map<String, Object>> tokens(@PathVariable UUID id, HttpServletRequest request) {
+    @PatchMapping("/users/{id}/status")
+    public Dtos.UserView setUserStatus(@PathVariable UUID id,
+                                       @RequestBody Dtos.UserStatusRequest body,
+                                       HttpServletRequest request) {
         adminGuard.check(request);
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (AccessTokenEntity token : userService.tokens(id)) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", token.getId());
-            row.put("prefix", token.getTokenPrefix());
-            row.put("label", token.getLabel());
-            row.put("revoked", token.getRevokedAt() != null);
-            row.put("lastUsedAt", token.getLastUsedAt());
-            row.put("createdAt", token.getCreatedAt());
-            result.add(row);
-        }
-        return result;
+        UserEntity user = accountService.setStatus(id, body.status());
+        auditService.log(null, "admin.user.status", id.toString(), user.getStatus(), request);
+        return Dtos.UserView.of(user);
     }
 
-    @PostMapping("/tokens/{id}/revoke")
-    public Map<String, Object> revoke(@PathVariable UUID id, HttpServletRequest request) {
+    @GetMapping("/users/{id}/usage")
+    public LlmUsageDtos.UserUsageTrend usage(@PathVariable UUID id,
+                                             @RequestParam(defaultValue = "30") int days,
+                                             HttpServletRequest request) {
         adminGuard.check(request);
-        accessTokenService.revoke(id);
-        auditService.log(null, "admin.token.revoke", id.toString(), null, request);
+        return llmUsageService.trend(id, days);
+    }
+
+    /** Called only by the trusted llm-proxy service; no prompt or completion is accepted. */
+    @PostMapping("/usage")
+    public Map<String, Object> recordUsage(@RequestBody LlmUsageDtos.UsageReport body,
+                                           HttpServletRequest request) {
+        adminGuard.check(request);
+        llmUsageService.record(body);
         return Map.of("ok", true);
     }
 

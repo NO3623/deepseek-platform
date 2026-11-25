@@ -49,9 +49,9 @@
     </header>
 
     <div v-if="store.authError" class="auth-wall">
-      <el-result icon="warning" title="需要专属访问链接" :sub-title="store.authError">
+      <el-result icon="warning" title="需要登录" :sub-title="store.authError">
         <template #extra>
-          <p class="hint">请向管理员获取形如 <code>/u/&lt;token&gt;</code> 的访问链接。</p>
+          <router-link to="/login">使用管理员分配的账号登录</router-link>
         </template>
       </el-result>
     </div>

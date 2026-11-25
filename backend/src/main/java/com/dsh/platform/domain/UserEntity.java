@@ -22,6 +22,15 @@ public class UserEntity {
     @Column(name = "display_name", nullable = false, length = 120)
     private String displayName;
 
+    @Column(length = 64, unique = true)
+    private String username;
+
+    @Column(name = "password_hash", length = 160)
+    private String passwordHash;
+
+    @Column(name = "must_change_password", nullable = false, columnDefinition = "boolean default true")
+    private boolean mustChangePassword = true;
+
     @Column(nullable = false, length = 20)
     private String status = "ACTIVE";
 

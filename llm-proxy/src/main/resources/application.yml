@@ -12,6 +12,7 @@ spring:
 proxy:
   signing-secret: ${PROXY_SIGNING_SECRET:change-me-proxy-secret}
   admin-token: ${PLATFORM_ADMIN_TOKEN:}
+  backend-url: ${PLATFORM_BACKEND_URL:http://backend:8080}
   upstream: ${LLM_UPSTREAM:https://opencode.ai/inference/go}
   api-key: ${LLM_API_KEY:}
   legacy-api-key: ${DEEPSEEK_API_KEY:}

@@ -70,9 +70,12 @@ export const usePlatformStore = defineStore('platform', {
         const me = await api.me()
         this.me = me.user
         this.models = me.models || []
-        await Promise.all([this.loadFiles(), this.loadSessions()])
-        if (this.sessions.length && !this.current) {
-          await this.selectSession(this.sessions[0])
+        this.authError = ''
+        if (!this.me.mustChangePassword) {
+          await Promise.all([this.loadFiles(), this.loadSessions()])
+          if (this.sessions.length && !this.current) {
+            await this.selectSession(this.sessions[0])
+          }
         }
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) {
@@ -392,6 +395,11 @@ export const usePlatformStore = defineStore('platform', {
       }
       this.connected = false
       this.connecting = false
+    },
+
+    clearAccountState() {
+      this.closeSocket()
+      this.$reset()
     },
 
     handleFrame(frame) {

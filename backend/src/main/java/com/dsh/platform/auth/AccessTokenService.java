@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -22,6 +23,7 @@ import java.util.Optional;
 public class AccessTokenService {
 
     public static final String COOKIE_NAME = "dsh_token";
+    public static final Duration SESSION_TTL = Duration.ofDays(30);
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -39,6 +41,7 @@ public class AccessTokenService {
         entity.setTokenHash(sha256(raw));
         entity.setTokenPrefix(raw.substring(0, 12));
         entity.setLabel(label);
+        entity.setExpiresAt(Instant.now().plus(SESSION_TTL));
         tokenRepository.save(entity);
         return new IssuedToken(entity.getId(), raw, entity.getTokenPrefix());
     }
@@ -53,7 +56,8 @@ public class AccessTokenService {
             return Optional.empty();
         }
         AccessTokenEntity entity = token.get();
-        if (entity.getRevokedAt() != null) {
+        if (entity.getRevokedAt() != null || entity.getExpiresAt() == null
+                || !entity.getExpiresAt().isAfter(Instant.now())) {
             return Optional.empty();
         }
         Optional<UserEntity> user = userRepository.findById(entity.getUserId());
@@ -69,6 +73,13 @@ public class AccessTokenService {
     @Transactional
     public void revoke(java.util.UUID tokenId) {
         tokenRepository.findById(tokenId).ifPresent(token -> token.setRevokedAt(Instant.now()));
+    }
+
+    @Transactional
+    public void revokeRawToken(String rawToken) {
+        if (rawToken == null || rawToken.isBlank()) return;
+        tokenRepository.findByTokenHash(sha256(rawToken))
+                .ifPresent(token -> token.setRevokedAt(Instant.now()));
     }
 
     public static String sha256(String value) {

@@ -92,7 +92,7 @@ async function load() {
   try {
     const response = await fetch(api.fileContentUrl(file.id), { credentials: 'include' })
     if (response.status === 401) {
-      throw new Error('访问令牌已失效，请重新打开专属访问链接')
+      throw new Error('登录状态已失效，请重新登录')
     }
     if (!response.ok) {
       throw new Error(`读取文件失败 (${response.status})`)

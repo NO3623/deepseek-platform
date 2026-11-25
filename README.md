@@ -79,8 +79,8 @@ start-platform.bat --no-pause   REM 脚本调用时不暂停
    docker compose up -d --build
    ```
 
-4. 打开 `http://<host>/admin`，输入 `PLATFORM_ADMIN_TOKEN`，创建用户并复制专属访问链接
-   `http://<host>/u/<token>`。用户打开链接后自动写入 Cookie 并进入工作台。
+4. 打开 `http://<host>/admin`，输入 `PLATFORM_ADMIN_TOKEN`，创建用户并安全交付一次性临时密码。
+   用户打开 `http://<host>/login` 使用用户名和临时密码登录，首次登录会被要求修改密码。
 
 ### Windows：Docker Desktop + WSL2
 
@@ -189,7 +189,8 @@ npm install
 npm run dev     # http://localhost:5173，/api 与 /ws 代理到 8080
 ```
 
-打开 `http://localhost:5173/admin`，输入 `dev-admin-token` 创建用户并复制访问链接。
+打开 `http://localhost:5173/admin`，输入 `dev-admin-token` 创建用户并安全交付临时密码；
+然后在 `http://localhost:5173/login` 登录并设置个人密码。
 
 ### 本地 llm-proxy（验证 Key 轮换/转发）
 
@@ -225,9 +226,13 @@ mvn spring-boot:run \
 | `local` | 开发 | 直接启动本机 Node 24 + dsh，需 `PLATFORM_LOCAL_DSH` 指向 dsh bin |
 | `mock` | 演示 | 内置模拟 Agent，用于无 Docker 时验证界面 |
 
-## 多用户隔离要点
+## 多用户与账号安全
 
-- 专属访问链接只保存 SHA-256 摘要；Cookie `dsh_token` 为 HttpOnly，链接可撤销/轮换。
+- 管理员创建唯一用户名和一次性临时密码；用户首登必须改密。密码以 PBKDF2-HMAC-SHA256 加盐哈希保存。
+- 用户登录后服务端设置 30 天 HttpOnly session Cookie；session token 只保存在 HttpOnly Cookie，不通过访问链接、URL 查询参数或 `X-Platform-Token` 对用户开放。
+- 历史 `/u/<token>` 登录入口已停用，V7 迁移会撤销原有 bearer links 和旧 Cookie；已有用户数据保留，管理员需为旧用户设置用户名并发放临时密码。
+- 管理员可重置密码或停用用户；这两种操作都会撤销该用户现有的登录 session。
+- `/admin` 管理后台仍由独立 `PLATFORM_ADMIN_TOKEN` 保护，请使用强随机值、通过安全管理渠道保存，切勿复用用户密码。
 - 每个用户独立的库目录、DSH home 与会话工作区：`/data/users/<userId>/...`。
 - 会话容器以 `--read-only --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges`
   启动，只挂载**本会话自己的目录**（命名卷通过 `volume-subpath`，本地开发用 bind mount）

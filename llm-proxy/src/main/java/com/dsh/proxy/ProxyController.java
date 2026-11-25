@@ -49,15 +49,18 @@ public class ProxyController {
 
     private final ProxyTokenVerifier verifier;
     private final ProxySettings settings;
+    private final UsageReporter usageReporter;
     private final ObjectMapper mapper;
     private final HttpClient client;
 
     public ProxyController(ProxyTokenVerifier verifier,
                            ProxySettings settings,
+                           UsageReporter usageReporter,
                            ObjectMapper mapper,
                            @Value("${proxy.connect-timeout-seconds:20}") long connectTimeoutSeconds) {
         this.verifier = verifier;
         this.settings = settings;
+        this.usageReporter = usageReporter;
         this.mapper = mapper;
         this.client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(connectTimeoutSeconds))
@@ -120,17 +123,33 @@ public class ProxyController {
         });
         response.setHeader("X-Proxy-User", userId.toString());
 
+        String contentType = upstreamResponse.headers().firstValue("content-type").orElse("");
+        boolean trackUsage = "POST".equalsIgnoreCase(request.getMethod())
+                && suffix.split("\\?", 2)[0].endsWith("/v1/messages")
+                && upstreamResponse.statusCode() >= 200 && upstreamResponse.statusCode() < 300;
+        UsageTracker usageTracker = trackUsage
+                ? new UsageTracker(mapper, contentType.toLowerCase(Locale.ROOT).contains("text/event-stream"))
+                : null;
+        UUID usageRequestId = trackUsage ? UUID.randomUUID() : null;
+        boolean bodyCompleted = false;
         try (InputStream body = upstreamBody; OutputStream out = response.getOutputStream()) {
             byte[] buffer = new byte[16 * 1024];
             int read;
             while ((read = body.read(buffer)) != -1) {
+                if (usageTracker != null) {
+                    usageTracker.accept(buffer, 0, read);
+                }
                 out.write(buffer, 0, read);
                 out.flush();
             }
+            bodyCompleted = true;
         } catch (Exception e) {
             // client disconnect or upstream reset: nothing left to send
             log.debug("Proxy stream ended early for {}: {}", target, e.getMessage());
         } finally {
+            if (bodyCompleted && usageTracker != null) {
+                usageReporter.report(usageRequestId, userId, usageTracker.finish());
+            }
             long millis = (System.nanoTime() - started) / 1_000_000L;
             log.info("{} {} -> {} in {} ms (user {})", request.getMethod(), request.getRequestURI(),
                     upstreamResponse.statusCode(), millis, userId);

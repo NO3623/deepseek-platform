@@ -10,6 +10,7 @@
       </div>
       <div class="topbar-center"></div>
       <div class="topbar-right">
+        <el-button v-if="token" link class="admin-logout" @click="exitAdmin">退出管理</el-button>
         <router-link to="/" class="admin-link">返回工作台</router-link>
       </div>
     </header>
@@ -32,7 +33,7 @@
       </div>
 
       <el-tabs v-model="tab" class="admin-tabs">
-        <el-tab-pane label="用户与访问链接" name="users">
+        <el-tab-pane label="用户与账号" name="users">
           <div class="toolbar">
             <el-button type="primary" size="small" @click="createDialog = true">新建用户</el-button>
             <el-button size="small" @click="refreshAll">刷新</el-button>
@@ -40,26 +41,51 @@
           <el-table :data="users" size="small" border>
             <el-table-column label="用户" min-width="220">
               <template #default="{ row }">
-                <strong>{{ row.user.displayName }}</strong>
+                <el-button link type="primary" @click="openUsage(row.user)">
+                  {{ row.user.displayName }}
+                </el-button>
                 <div class="muted">{{ row.user.id }}</div>
               </template>
             </el-table-column>
+            <el-table-column label="登录账号" min-width="150">
+              <template #default="{ row }">
+                <span>{{ row.user.username || '尚未设置' }}</span>
+                <div v-if="row.user.mustChangePassword" class="muted">首次登录需改密</div>
+              </template>
+            </el-table-column>
             <el-table-column label="状态" width="90">
-              <template #default="{ row }">{{ row.user.status }}</template>
+              <template #default="{ row }">
+                <el-tag :type="row.user.status === 'ACTIVE' ? 'success' : 'info'" size="small">
+                  {{ row.user.status === 'ACTIVE' ? '正常' : '已停用' }}
+                </el-tag>
+              </template>
             </el-table-column>
             <el-table-column label="并发" width="70">
               <template #default="{ row }">{{ row.user.maxConcurrent }}</template>
             </el-table-column>
-            <el-table-column label="有效链接" width="90">
-              <template #default="{ row }">{{ row.activeTokens }}</template>
-            </el-table-column>
             <el-table-column label="会话" width="70">
               <template #default="{ row }">{{ row.sessions }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="210">
+            <el-table-column label="近30天 Token" width="130" align="right">
               <template #default="{ row }">
-                <el-button link size="small" @click="issueToken(row.user)">新建链接</el-button>
-                <el-button link size="small" @click="loadTokens(row.user)">查看链接</el-button>
+                <el-button link type="primary" @click="openUsage(row.user)">
+                  {{ formatTokens(row.tokenUsage30d || 0) }}
+                </el-button>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="190" fixed="right">
+              <template #default="{ row }">
+                <el-button link size="small" @click="openCredentialReset(row.user)">
+                  {{ row.user.username ? '重置密码' : '设置账号' }}
+                </el-button>
+                <el-button
+                  link
+                  size="small"
+                  :type="row.user.status === 'ACTIVE' ? 'danger' : 'success'"
+                  @click="toggleUserStatus(row.user)"
+                >
+                  {{ row.user.status === 'ACTIVE' ? '停用' : '启用' }}
+                </el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -129,6 +155,9 @@
         <el-form-item label="名称">
           <el-input v-model="newUser.displayName" placeholder="例如：张三" />
         </el-form-item>
+        <el-form-item label="用户名">
+          <el-input v-model="newUser.username" autocomplete="off" placeholder="3–64 位字母、数字或 . _ -" />
+        </el-form-item>
         <el-form-item label="最大并发">
           <el-input-number v-model="newUser.maxConcurrent" :min="1" :max="8" />
         </el-form-item>
@@ -139,37 +168,136 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="linkDialog" title="访问链接" width="620px" @closed="newLink = ''">
-      <template v-if="newLink">
-        <p class="muted">链接只显示一次，请立即复制给用户。用户打开后会自动写入 Cookie。</p>
-        <el-input v-model="newLink" readonly>
-          <template #append>
-            <el-button @click="copyLink">复制</el-button>
-          </template>
-        </el-input>
+    <el-dialog
+      v-model="credentialDialog"
+      :title="temporaryPassword ? '临时登录凭据' : '设置 / 重置用户账号'"
+      width="min(540px, 92vw)"
+      @closed="clearCredentialDialog"
+    >
+      <template v-if="!temporaryPassword">
+        <p class="muted">
+          {{ credentialUser?.username ? '重置后旧登录会话将失效。' : '为该用户设置唯一用户名。' }}
+          用户下次登录必须设置自己的新密码。
+        </p>
+        <el-form label-position="top">
+          <el-form-item label="用户名">
+            <el-input v-model="credentialUsername" autocomplete="off" placeholder="3–64 位字母、数字或 . _ -" />
+          </el-form-item>
+        </el-form>
       </template>
-      <p v-else class="muted">
-        出于安全考虑，历史链接无法回显。需要新链接时请点击对应用户的“新建链接”。
-      </p>
-      <div v-if="tokenRows.length" class="token-list">
-        <div v-for="row in tokenRows" :key="row.id" class="token-row">
-          <span class="mono">{{ row.prefix }}…</span>
-          <span class="muted">{{ row.label || '未命名' }}</span>
-          <span class="muted">{{ formatTime(row.createdAt) }}</span>
-          <el-tag :type="row.revoked ? 'info' : 'success'" size="small">{{ row.revoked ? '已撤销' : '有效' }}</el-tag>
-          <el-button v-if="!row.revoked" link size="small" type="danger" @click="revoke(row.id)">撤销</el-button>
+      <template v-else>
+        <el-alert
+          class="credential-alert"
+          type="warning"
+          :closable="false"
+          title="临时密码只显示一次，请通过安全渠道交给用户。首次登录后必须立即修改。"
+        />
+        <el-form label-position="top">
+          <el-form-item label="用户名">
+            <el-input :model-value="credentialUsername" readonly />
+          </el-form-item>
+          <el-form-item label="临时密码">
+            <el-input :model-value="temporaryPassword" type="password" show-password readonly>
+              <template #append>
+                <el-button @click="copyTemporaryCredentials">复制</el-button>
+              </template>
+            </el-input>
+          </el-form-item>
+        </el-form>
+      </template>
+      <template #footer>
+        <el-button @click="credentialDialog = false">关闭</el-button>
+        <el-button
+          v-if="!temporaryPassword"
+          type="primary"
+          :loading="credentialSaving"
+          @click="issueTemporaryPassword"
+        >
+          生成临时密码
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="usageDialog"
+      :title="`${usageUser?.displayName || '用户'} · Token 用量`"
+      width="min(960px, 94vw)"
+      destroy-on-close
+    >
+      <div class="usage-toolbar">
+        <div>
+          <strong>{{ usageUser?.displayName }}</strong>
+          <span class="muted">每日上游 usage 汇总</span>
         </div>
+        <el-radio-group v-model="usageDays" size="small" @change="loadUsage">
+          <el-radio-button :value="30">近30天</el-radio-button>
+          <el-radio-button :value="180">近6个月</el-radio-button>
+        </el-radio-group>
       </div>
+      <div v-if="usageLoading" class="usage-empty">正在加载用量…</div>
+      <template v-else-if="usageTrend">
+        <div class="usage-summary">
+          <div class="usage-metric total">
+            <span>总 Token</span>
+            <strong>{{ formatTokens(usageTrend.totalTokens) }}</strong>
+          </div>
+          <div class="usage-metric">
+            <span>输入 Token</span>
+            <strong>{{ formatTokens(usageTrend.inputTokens) }}</strong>
+          </div>
+          <div class="usage-metric">
+            <span>输出 Token</span>
+            <strong>{{ formatTokens(usageTrend.outputTokens) }}</strong>
+          </div>
+          <div class="usage-metric">
+            <span>缓存读 / 写</span>
+            <strong>{{ formatTokens(usageTrend.cacheReadInputTokens + usageTrend.cacheCreationInputTokens) }}</strong>
+          </div>
+          <div class="usage-metric">
+            <span>请求数</span>
+            <strong>{{ formatTokens(usageTrend.requests) }}</strong>
+          </div>
+        </div>
+        <div class="usage-chart-wrap">
+          <div v-if="!usageTrend.requests" class="usage-chart-empty">所选时间范围内暂无 Token 使用记录</div>
+          <svg v-else class="usage-chart" viewBox="0 0 900 280" role="img" aria-label="每日 Token 使用趋势">
+            <g v-for="tick in usageChartTicks" :key="tick.value">
+              <line x1="66" :y1="tick.y" x2="884" :y2="tick.y" class="chart-grid" />
+              <text x="56" :y="tick.y + 4" text-anchor="end" class="chart-axis-label">
+                {{ formatTokens(tick.value) }}
+              </text>
+            </g>
+            <polyline :points="usageChartPolyline" class="chart-line" />
+            <g v-for="point in usageChartPoints" :key="point.date">
+              <circle :cx="point.x" :cy="point.y" r="2.6" class="chart-point">
+                <title>{{ point.date }} · {{ formatTokens(point.totalTokens) }} tokens</title>
+              </circle>
+            </g>
+            <g v-for="label in usageChartLabels" :key="label.date">
+              <text :x="label.x" y="265" text-anchor="middle" class="chart-axis-label">{{ label.label }}</text>
+            </g>
+          </svg>
+        </div>
+        <p class="usage-footnote">
+          按北京时间自然日汇总。总量 = 输入 + 输出 + 缓存读取 + 缓存写入 Token；只统计上游响应中返回了 usage 的成功请求。
+        </p>
+      </template>
+      <div v-else class="usage-empty">暂无用量数据</div>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 
-const token = ref(localStorage.getItem('dsh_admin_token') || '')
+try {
+  localStorage.removeItem('dsh_admin_token')
+} catch {
+  // Ignore storage restrictions; admin tokens are never migrated into persistent storage.
+}
+const token = ref(sessionStorage.getItem('dsh_admin_token') || '')
 const tokenInput = ref('')
 const tab = ref('users')
 const users = ref([])
@@ -177,14 +305,56 @@ const sessions = ref([])
 const audit = ref([])
 const stats = ref({})
 const createDialog = ref(false)
-const linkDialog = ref(false)
-const newLink = ref('')
-const tokenRows = ref([])
-const activeUser = ref(null)
-const newUser = reactive({ displayName: '', maxConcurrent: 2 })
+const credentialDialog = ref(false)
+const credentialUser = ref(null)
+const credentialUsername = ref('')
+const temporaryPassword = ref('')
+const credentialSaving = ref(false)
+const newUser = reactive({ displayName: '', username: '', maxConcurrent: 2 })
 const llmStatus = ref({})
 const llmSaving = ref(false)
 const llmForm = reactive({ apiKey: '', upstream: '' })
+const usageDialog = ref(false)
+const usageUser = ref(null)
+const usageDays = ref(30)
+const usageTrend = ref(null)
+const usageLoading = ref(false)
+
+const usageChartMax = computed(() => Math.max(
+  1,
+  ...(usageTrend.value?.points || []).map((point) => point.totalTokens || 0)
+))
+const usageChartPoints = computed(() => {
+  const points = usageTrend.value?.points || []
+  const left = 66
+  const right = 884
+  const top = 20
+  const bottom = 230
+  const max = usageChartMax.value
+  return points.map((point, index) => ({
+    ...point,
+    x: points.length <= 1 ? (left + right) / 2 : left + index * (right - left) / (points.length - 1),
+    y: bottom - ((point.totalTokens || 0) / max) * (bottom - top)
+  }))
+})
+const usageChartPolyline = computed(() => usageChartPoints.value
+  .map((point) => `${point.x},${point.y}`)
+  .join(' '))
+const usageChartTicks = computed(() => Array.from({ length: 5 }, (_, index) => {
+  const value = usageChartMax.value * (4 - index) / 4
+  return { value, y: 20 + index * 52.5 }
+}))
+const usageChartLabels = computed(() => {
+  const points = usageChartPoints.value
+  if (!points.length) return []
+  const indexes = [...new Set([0, Math.floor((points.length - 1) / 3),
+    Math.floor((points.length - 1) * 2 / 3), points.length - 1])]
+  return indexes.map((index) => ({
+    x: points[index].x,
+    date: points[index].date,
+    label: shortDate(points[index].date)
+  }))
+})
 
 onMounted(() => {
   if (token.value) refreshAll()
@@ -193,8 +363,20 @@ onMounted(() => {
 function enter() {
   if (!tokenInput.value.trim()) return
   token.value = tokenInput.value.trim()
-  localStorage.setItem('dsh_admin_token', token.value)
+  sessionStorage.setItem('dsh_admin_token', token.value)
   refreshAll()
+}
+
+function exitAdmin() {
+  sessionStorage.removeItem('dsh_admin_token')
+  token.value = ''
+  tokenInput.value = ''
+  users.value = []
+  sessions.value = []
+  audit.value = []
+  stats.value = {}
+  llmStatus.value = {}
+  llmForm.apiKey = ''
 }
 
 async function refreshAll() {
@@ -208,7 +390,7 @@ async function guard(promise) {
     if (e.status === 403) {
       ElMessage.error('管理令牌无效')
       token.value = ''
-      localStorage.removeItem('dsh_admin_token')
+      sessionStorage.removeItem('dsh_admin_token')
     } else {
       ElMessage.error(e.message)
     }
@@ -218,6 +400,28 @@ async function guard(promise) {
 
 async function loadUsers() {
   users.value = await guard(api.adminUsers(token.value))
+}
+
+async function openUsage(user) {
+  usageUser.value = user
+  usageDays.value = 30
+  usageTrend.value = null
+  usageDialog.value = true
+  await loadUsage()
+}
+
+async function loadUsage() {
+  if (!usageUser.value) return
+  usageLoading.value = true
+  try {
+    usageTrend.value = await guard(api.adminUserUsage(
+      token.value, usageUser.value.id, usageDays.value
+    ))
+  } catch {
+    usageTrend.value = null
+  } finally {
+    usageLoading.value = false
+  }
 }
 
 async function loadStats() {
@@ -259,54 +463,117 @@ async function createUser() {
     ElMessage.warning('请填写名称')
     return
   }
+  if (!newUser.username.trim()) {
+    ElMessage.warning('请填写用户名')
+    return
+  }
   const created = await guard(api.adminCreateUser(token.value, { ...newUser }))
   createDialog.value = false
   newUser.displayName = ''
+  newUser.username = ''
   newUser.maxConcurrent = 2
-  newLink.value = `${window.location.origin}${created.entryPath}`
-  tokenRows.value = []
-  linkDialog.value = true
+  credentialUser.value = created.user
+  credentialUsername.value = created.user.username
+  temporaryPassword.value = created.temporaryPassword
+  credentialDialog.value = true
+  ElMessage.success('用户已创建，请安全交付临时密码')
   await loadUsers()
 }
 
-async function issueToken(user) {
-  const created = await guard(api.adminIssueToken(token.value, user.id, '新访问链接'))
-  activeUser.value = user
-  newLink.value = `${window.location.origin}${created.entryPath}`
-  linkDialog.value = true
-  await loadTokens(user)
+function openCredentialReset(user) {
+  credentialUser.value = user
+  credentialUsername.value = user.username || ''
+  temporaryPassword.value = ''
+  credentialDialog.value = true
 }
 
-async function loadTokens(user) {
-  activeUser.value = user
-  tokenRows.value = await guard(api.adminTokens(token.value, user.id))
-  if (!linkDialog.value) {
-    newLink.value = ''
-    linkDialog.value = true
+async function issueTemporaryPassword() {
+  if (!credentialUser.value || credentialSaving.value) return
+  if (!credentialUsername.value.trim()) {
+    ElMessage.warning('请填写用户名')
+    return
   }
-}
-
-async function revoke(id) {
-  await guard(api.adminRevokeToken(token.value, id))
-  if (activeUser.value) await loadTokens(activeUser.value)
-  await loadUsers()
-}
-
-async function copyLink() {
+  credentialSaving.value = true
   try {
-    await navigator.clipboard.writeText(newLink.value)
-    ElMessage.success('已复制')
-  } catch (e) {
-    ElMessage.warning('请手动复制')
+    const result = await guard(api.adminResetCredentials(
+      token.value, credentialUser.value.id, { username: credentialUsername.value.trim() }
+    ))
+    credentialUser.value = result.user
+    credentialUsername.value = result.user.username
+    temporaryPassword.value = result.temporaryPassword
+    ElMessage.success('临时密码已生成，旧登录会话已失效')
+    await loadUsers()
+  } finally {
+    credentialSaving.value = false
   }
+}
+
+async function toggleUserStatus(user) {
+  const disabling = user.status === 'ACTIVE'
+  try {
+    await ElMessageBox.confirm(
+      disabling
+        ? `停用 ${user.displayName} 后将立即撤销其现有登录会话。`
+        : `确定重新启用 ${user.displayName}？`,
+      disabling ? '停用用户' : '启用用户',
+      { type: 'warning', confirmButtonText: disabling ? '停用' : '启用', cancelButtonText: '取消' }
+    )
+    await guard(api.adminSetUserStatus(token.value, user.id, disabling ? 'DISABLED' : 'ACTIVE'))
+    await loadUsers()
+    ElMessage.success(disabling ? '用户已停用' : '用户已启用')
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message || '更新用户状态失败')
+  }
+}
+
+async function copyTemporaryCredentials() {
+  try {
+    await navigator.clipboard.writeText(`用户名：${credentialUsername.value}\n临时密码：${temporaryPassword.value}`)
+    ElMessage.success('账号凭据已复制')
+  } catch {
+    ElMessage.warning('请手动复制账号和临时密码')
+  }
+}
+
+function clearCredentialDialog() {
+  credentialUser.value = null
+  credentialUsername.value = ''
+  temporaryPassword.value = ''
 }
 
 function formatTime(value) {
   return value ? new Date(value).toLocaleString('zh-CN') : ''
 }
+
+function shortDate(value) {
+  if (!value) return ''
+  const date = new Date(`${value}T00:00:00+08:00`)
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
+}
+
+function formatTokens(value) {
+  return new Intl.NumberFormat('zh-CN').format(value || 0)
+}
 </script>
 
 <style scoped>
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.admin-logout {
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
+.admin-logout:hover {
+  color: var(--accent-strong);
+}
+
 .admin-page {
   height: 100%;
   display: flex;
@@ -352,6 +619,121 @@ function formatTime(value) {
   display: flex;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+.admin-tabs :deep(.el-tabs__header) {
+  margin-bottom: 20px !important;
+}
+
+.usage-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.usage-toolbar > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.usage-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.usage-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+
+.usage-metric span {
+  color: var(--text-dim);
+  font-size: 10.5px;
+}
+
+.usage-metric strong {
+  overflow: hidden;
+  color: var(--heading);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+
+.usage-metric.total {
+  border-color: rgba(99, 91, 255, 0.25);
+  background: rgba(99, 91, 255, 0.06);
+}
+
+.usage-metric.total strong {
+  color: var(--accent-strong);
+}
+
+.usage-chart-wrap {
+  position: relative;
+  min-height: 230px;
+  padding: 10px 8px 2px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.usage-chart {
+  display: block;
+  width: 100%;
+  height: 280px;
+  overflow: visible;
+}
+
+.chart-grid {
+  stroke: var(--border-soft);
+  stroke-width: 1;
+}
+
+.chart-axis-label {
+  fill: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chart-point {
+  fill: #fff;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.usage-chart-empty,
+.usage-empty {
+  display: grid;
+  min-height: 220px;
+  place-items: center;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.usage-footnote {
+  margin: 10px 0 0;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  line-height: 1.5;
 }
 
 .muted {
@@ -417,5 +799,16 @@ function formatTime(value) {
 
 .llm-form {
   margin-top: 8px;
+}
+
+@media (max-width: 760px) {
+  .usage-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .usage-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }
 </style>

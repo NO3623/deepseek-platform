@@ -25,7 +25,40 @@ npm run dev
 - 管理后台：`http://localhost:5173/admin`
 - dev 管理令牌：`dev-admin-token`
 
-登录仍需 `/u/<token>`；未认证时 Shell 会统一显示访问链接提示。dev 使用 `ddl-auto: update`，新增实体自动建表；PostgreSQL 通过 Flyway `V4__portal_modules.sql` 建表。
+用户通过 `/login` 使用管理员分配的用户名/临时密码登录；首次登录强制改密。dev 使用 `ddl-auto: update`，新增实体自动建表；PostgreSQL 使用 Flyway `V3`–`V7` 迁移。
+
+### 管理后台 Token 用量
+
+管理后台用户列表包含近 30 天 Token 总量，点击用户可查看近 30 天或近 180 天的每日趋势。
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| `GET` | `/api/admin/users` | 用户列表额外返回 `tokenUsage30d` |
+| `GET` | `/api/admin/users/{id}/usage?days=30` | 近 30 天每日聚合 |
+| `GET` | `/api/admin/users/{id}/usage?days=180` | 近 180 天每日聚合 |
+| `POST` | `/api/admin/usage` | llm-proxy 内部上报单次 usage，仅 X-Admin-Token 可调用 |
+
+内部 usage 请求字段为 `requestId`、`userId`、`inputTokens`、`outputTokens`、`cacheReadInputTokens`、`cacheCreationInputTokens`。requestId 是 proxy 每次上游请求生成的 UUID，用于去重。数据以 `Asia/Shanghai` 自然日落入 `llm_usage_events`，再由 API 按日汇总并补齐零值日期；Prompt、Completion 内容不会保存。
+
+上报仅依据上游成功的 Anthropic Messages 响应中的 `usage`。总 Token 计算为输入 + 输出 + cache read + cache creation；目前是 Token 数统计，不包含供应商计费换算。若非流式 JSON 响应超过 llm-proxy 的 8 MiB 捕获上限，则跳过该请求的 usage 记录。
+usage 明细定时清理保留 365 天，足以支持当前的 180 天趋势窗口。
+
+### 用户账号管理
+
+管理员通过 `PLATFORM_ADMIN_TOKEN` 访问管理后台。创建用户时填写显示名称、用户名和并发上限，服务端生成一次性临时密码；临时密码必须安全交付，不会在后续列表中回显。既有用户可通过“设置账号”补用户名并生成初始密码；密码重置和用户停用会撤销该用户的活动 session token。
+
+用户接口：
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| `POST` | `/api/auth/login` | 用户名/密码登录并设置 HttpOnly session cookie |
+| `POST` | `/api/auth/change-password` | 修改密码；首登前其他用户 API 会被拒绝 |
+| `POST` | `/api/auth/logout` | 撤销当前会话并清除 Cookie |
+| `GET` | `/api/me` | 返回当前用户资料（含 `mustChangePassword`） |
+
+密码哈希为 PBKDF2-HMAC-SHA256；登录有每 IP/账号失败次数限制。session cookie 30 天过期，服务端不接受 URL 参数或 `X-Platform-Token` 作为用户登录方式。旧 `/u/<token>` 链接会跳转到账号登录页，V7 迁移撤销旧链接和旧 Cookie。
+
+创建/重置临时密码后，用户数据仍绑定原 `user_id`：会话、工作流/测试场景、分析历史、归档和回归历史不迁移。旧账号的 `username` 为空时，需要管理员先为该账号设置用户名和临时密码。
 
 如果后端不在 8080（例如端口被占用），启动前端时覆盖代理目标：
 
@@ -207,13 +240,15 @@ npm run build
 
 手工验收流程：
 
-1. 用 `/u/<token>` 登录，确认顶部五个菜单默认只显示图标、当前页面菜单默认展开，悬浮其余菜单时展开图标和文字且可切换页面；
-2. 凭证页保存模型 Token 与 SSH 公钥，刷新后仍显示脱敏信息，删除成功；
-3. 智能测试中完成工作流两个阶段并确认，归档一份 `.sql` 与 `.csv` 测试文件；
-4. 确认归档库显示测试数据文件数量，归档详情快照包含文件内容、哈希与断言；
-5. 新建计划（可填 `0 */5 * * * *`），先不修改工作区并手动执行，确认文件检查无变更；
-6. 修改/新增/删除归档中的工作区文件后再执行，确认历史显示变更文件列表，断言扫描仍完成且运行状态不因变更被阻断；
-7. 沙箱执行、运营统计显示占位说明。
+1. 使用管理员给定用户名和临时密码登录，首次登录修改密码后进入工作台；
+2. 管理员重置密码或停用用户后，确认旧 Cookie 立即失效；
+3. 确认账号 A 无法读取账号 B 的会话、测试场景、归档、回归计划和执行历史；
+4. 凭证页保存模型 Token 与 SSH 公钥，刷新后仍显示脱敏信息，删除成功；
+5. 智能测试中完成工作流两个阶段并确认，归档一份 `.sql` 与 `.csv` 测试文件；
+6. 确认归档库显示测试数据文件数量，归档详情快照包含文件内容、哈希与断言；
+7. 新建计划（可填 `0 */5 * * * *`），先不修改工作区并手动执行，确认文件检查无变更；
+8. 修改/新增/删除归档中的工作区文件后再执行，确认历史显示变更文件列表，断言扫描仍完成且运行状态不因变更被阻断；
+9. 沙箱执行、运营统计显示占位说明。
 
 ## 7. 已知限制
 

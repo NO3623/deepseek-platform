@@ -12,10 +12,11 @@ public final class Dtos {
     private Dtos() {
     }
 
-    public record UserView(UUID id, String displayName, String status, int maxConcurrent, Instant createdAt) {
+    public record UserView(UUID id, String displayName, String username, String status,
+                           int maxConcurrent, boolean mustChangePassword, Instant createdAt) {
         public static UserView of(UserEntity user) {
-            return new UserView(user.getId(), user.getDisplayName(), user.getStatus(),
-                    user.getMaxConcurrent(), user.getCreatedAt());
+            return new UserView(user.getId(), user.getDisplayName(), user.getUsername(), user.getStatus(),
+                    user.getMaxConcurrent(), user.isMustChangePassword(), user.getCreatedAt());
         }
     }
 
@@ -45,12 +46,27 @@ public final class Dtos {
     public record AddFilesRequest(java.util.List<UUID> fileIds) {
     }
 
-    public record CreateUserRequest(String displayName, Integer maxConcurrent) {
+    public record CreateUserRequest(String displayName, Integer maxConcurrent, String username) {
     }
 
-    public record CreateTokenRequest(String label) {
+    public record UserCredentialsRequest(String username) {
     }
 
-    public record UserCreated(UserView user, String token, String entryPath) {
+    public record UserStatusRequest(String status) {
+    }
+
+    public record UserCreated(UserView user, String temporaryPassword) {
+    }
+
+    public record UserCredentialsIssued(UserView user, String temporaryPassword) {
+    }
+
+    public record LoginRequest(String username, String password) {
+    }
+
+    public record ChangePasswordRequest(String currentPassword, String newPassword) {
+    }
+
+    public record LoginResponse(UserView user, boolean mustChangePassword) {
     }
 }
