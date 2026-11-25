@@ -132,7 +132,6 @@
                       <template v-if="part.kind === 'assistant'">
                         <div v-if="part.reasoning" class="turn-reasoning-preview">
                           <span class="reasoning-mark">✦</span>
-                          <span class="reasoning-title">思考过程</span>
                           <span class="reasoning-preview">{{ reasoningPreview(part.reasoning) }}</span>
                           <span class="reasoning-meta">{{ part.reasoning.length }} 字</span>
                           <button type="button" class="reasoning-expand" @click="toggleReasoning(part)">
@@ -158,7 +157,6 @@
                   <div v-if="part.kind === 'assistant'" class="turn-part">
                     <div v-if="part.reasoning" class="turn-reasoning-preview">
                       <span class="reasoning-mark">✦</span>
-                      <span class="reasoning-title">思考过程</span>
                       <span class="reasoning-preview">{{ reasoningPreview(part.reasoning) }}</span>
                       <span class="reasoning-meta">{{ part.reasoning.length }} 字</span>
                       <button type="button" class="reasoning-expand" @click="toggleReasoning(part)">
@@ -880,11 +878,6 @@ function formatTime(value) {
   font-size: 11px;
 }
 
-.reasoning-title {
-  color: var(--accent-strong);
-  font-weight: 600;
-}
-
 .reasoning-meta {
   color: var(--text-dim);
   font-family: var(--mono);
@@ -898,6 +891,10 @@ function formatTime(value) {
 }
 
 .reasoning-text {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   max-height: 240px;
   overflow: auto;
   padding: 8px 10px 9px;
@@ -982,7 +979,7 @@ function formatTime(value) {
 
 .turn-reasoning-preview {
   display: grid;
-  grid-template-columns: auto auto minmax(40px, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 7px;
   padding: 7px 9px;
