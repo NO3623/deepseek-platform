@@ -257,7 +257,7 @@ function formatTime(value) {
 
 .file-row.selected {
   background: var(--accent-soft);
-  border-color: rgba(77, 107, 254, 0.35);
+  border-color: rgba(99, 91, 255, 0.35);
 }
 
 .file-main {
@@ -339,7 +339,7 @@ function formatTime(value) {
 }
 
 .tag-blue {
-  background: rgba(77, 107, 254, 0.12);
+  background: rgba(99, 91, 255, 0.12);
   color: var(--accent-strong);
 }
 

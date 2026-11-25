@@ -146,7 +146,7 @@ const statusText = computed(
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  border: 1.5px solid rgba(77, 107, 254, 0.25);
+  border: 1.5px solid rgba(99, 91, 255, 0.25);
   border-top-color: var(--accent);
   animation: spin 0.8s linear infinite;
 }

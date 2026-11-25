@@ -62,8 +62,8 @@ const firstLine = computed(() => {
 }
 
 .flow-node.running {
-  border-color: rgba(77, 107, 254, 0.7);
-  box-shadow: 0 0 0 3px rgba(77, 107, 254, 0.1);
+  border-color: rgba(99, 91, 255, 0.7);
+  box-shadow: 0 0 0 3px rgba(99, 91, 255, 0.1);
 }
 
 .flow-node.done {
@@ -136,7 +136,7 @@ const firstLine = computed(() => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  border: 1.5px solid rgba(77, 107, 254, 0.25);
+  border: 1.5px solid rgba(99, 91, 255, 0.25);
   border-top-color: var(--accent);
   animation: spin 0.8s linear infinite;
 }

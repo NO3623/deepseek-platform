@@ -19,6 +19,17 @@
           <el-icon><VideoPause /></el-icon>
         </el-button>
 
+        <button
+          type="button"
+          class="chat-mode"
+          :class="{ active: compactMode }"
+          :title="compactMode ? '切换到常规视图' : '切换到精简视图'"
+          @click="toggleTranscriptMode"
+        >
+          <el-icon><Hide v-if="compactMode" /><View v-else /></el-icon>
+          <span>工作详情 · {{ compactMode ? '精简' : '常规' }}</span>
+        </button>
+
         <el-popover
           v-model:visible="historyVisible"
           placement="bottom-end"
@@ -81,39 +92,89 @@
 
     <div ref="scrollEl" class="messages">
       <div v-if="!store.current" class="chat-empty">
-        <div class="empty-mark">DS</div>
+        <div class="empty-mark">AI</div>
         <p>选择或创建一个会话，开始与 Agent 协作</p>
         <p class="muted">点击右上角 + 新建会话</p>
       </div>
 
       <template v-else>
         <div v-if="!items.length" class="chat-empty">
-          <div class="empty-mark">DS</div>
+          <div class="empty-mark">AI</div>
           <p>描述你的任务，Agent 会读取工作区文件并执行</p>
         </div>
 
-        <div v-for="item in items" :key="item.id" class="msg" :class="`msg-${item.kind}`">
+        <div v-for="item in displayItems" :key="item.id" class="msg" :class="`msg-${item.kind}`">
           <template v-if="item.kind === 'user'">
             <div class="bubble user-bubble">{{ item.text }}</div>
           </template>
 
-          <template v-else-if="item.kind === 'assistant'">
-            <div class="avatar">DS</div>
-            <div class="assistant-body">
-              <el-collapse v-if="item.reasoning" class="reasoning">
-                <el-collapse-item title="推理过程" name="r">
-                  <div class="reasoning-text">{{ item.reasoning }}</div>
-                </el-collapse-item>
-              </el-collapse>
-              <TypewriterText :text="item.text" :enabled="isFresh(item)" />
-              <span v-if="item.interrupted" class="interrupted">（已中断）</span>
-            </div>
-          </template>
+          <template v-else-if="item.kind === 'assistant-turn'">
+            <div class="avatar">AI</div>
+            <div class="assistant-body turn-body">
+              <template v-if="compactMode && item.foldable">
+                <div class="turn-final-answer">
+                  <TypewriterText v-if="item.finalAnswer.text" :text="item.finalAnswer.text" :enabled="isFresh(item.finalAnswer)" />
+                  <span v-if="item.finalAnswer.interrupted" class="interrupted">（已中断）</span>
+                </div>
+                <div class="turn-process">
+                  <button type="button" class="turn-process-summary" @click="toggleProcess(item)">
+                    <span class="turn-process-state">{{ processSummary(item) }}</span>
+                    <span class="turn-process-counts">
+                      <span v-if="item.toolCount">{{ item.toolCount }} 次工具调用</span>
+                      <span v-if="item.processReplyCount">{{ item.processReplyCount }} 条过程回复</span>
+                      <span v-if="item.subagentCount">{{ item.subagentCount }} 个子代理</span>
+                    </span>
+                    <span v-if="item.elapsedMs != null" class="turn-process-duration">用时 {{ durationLabel(item.elapsedMs) }}</span>
+                    <span class="chev">{{ isProcessOpen(item) ? '▾' : '▸' }}</span>
+                  </button>
+                  <div v-if="isProcessOpen(item)" class="turn-process-body">
+                    <template v-for="part in item.processParts" :key="part.id">
+                      <template v-if="part.kind === 'assistant'">
+                        <div v-if="part.reasoning" class="turn-reasoning-preview">
+                          <span class="reasoning-mark">✦</span>
+                          <span class="reasoning-title">思考过程</span>
+                          <span class="reasoning-preview">{{ reasoningPreview(part.reasoning) }}</span>
+                          <span class="reasoning-meta">{{ part.reasoning.length }} 字</span>
+                          <button type="button" class="reasoning-expand" @click="toggleReasoning(part)">
+                            {{ isReasoningOpen(part) ? '收起' : '展开' }}
+                          </button>
+                          <div v-if="isReasoningOpen(part)" class="reasoning-text">{{ part.reasoning }}</div>
+                        </div>
+                        <div v-if="part.text" class="turn-intermediate-reply">
+                          <TypewriterText :text="part.text" :enabled="false" />
+                        </div>
+                      </template>
+                      <div v-else-if="part.kind === 'tool'" class="turn-part turn-tool">
+                        <ToolCard :item="part" />
+                      </div>
+                      <div v-else-if="part.kind === 'notice'" class="turn-notice">{{ part.text }}</div>
+                    </template>
+                  </div>
+                </div>
+              </template>
 
-          <template v-else-if="item.kind === 'tool'">
-            <div class="avatar tool-avatar">⚙</div>
-            <div class="assistant-body">
-              <ToolCard :item="item" />
+              <template v-else>
+                <template v-for="part in item.parts" :key="part.id">
+                  <div v-if="part.kind === 'assistant'" class="turn-part">
+                    <div v-if="part.reasoning" class="turn-reasoning-preview">
+                      <span class="reasoning-mark">✦</span>
+                      <span class="reasoning-title">思考过程</span>
+                      <span class="reasoning-preview">{{ reasoningPreview(part.reasoning) }}</span>
+                      <span class="reasoning-meta">{{ part.reasoning.length }} 字</span>
+                      <button type="button" class="reasoning-expand" @click="toggleReasoning(part)">
+                        {{ isReasoningOpen(part) ? '收起' : '展开' }}
+                      </button>
+                      <div v-if="isReasoningOpen(part)" class="reasoning-text">{{ part.reasoning }}</div>
+                    </div>
+                    <TypewriterText v-if="part.text" :text="part.text" :enabled="isFresh(part)" />
+                    <span v-if="part.interrupted" class="interrupted">（已中断）</span>
+                  </div>
+                  <div v-else-if="part.kind === 'tool'" class="turn-part turn-tool">
+                    <ToolCard :item="part" />
+                  </div>
+                  <div v-else-if="part.kind === 'notice'" class="turn-notice">{{ part.text }}</div>
+                </template>
+              </template>
             </div>
           </template>
 
@@ -173,25 +234,92 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Clock, Plus, VideoPause } from '@element-plus/icons-vue'
+import { Clock, Hide, Plus, VideoPause, View } from '@element-plus/icons-vue'
 import { usePlatformStore } from '../stores/platform'
 import { formatDateTime } from '../format'
+import { groupAssistantTurns } from '../projector'
 import TypewriterText from './TypewriterText.vue'
 import ToolCard from './ToolCard.vue'
 import ApprovalCard from './ApprovalCard.vue'
 
+const TRANSCRIPT_MODE_KEY = 'dsh.chat.transcriptView.v1'
+const LEGACY_COMPACT_KEY = 'dsh.chat.compactTools.v1'
 const store = usePlatformStore()
 const draft = ref('')
 const sending = ref(false)
 const scrollEl = ref(null)
 const historyVisible = ref(false)
+const compactMode = ref(readTranscriptMode())
+const reasoningOpen = reactive({})
+const groupOpen = reactive({})
 
 const items = computed(() => store.chatItems)
+const displayItems = computed(() => groupAssistantTurns(items.value))
 const hasRunningTool = computed(() =>
   items.value.some((item) => item.kind === 'tool' && item.status === 'running')
 )
+
+function readTranscriptMode() {
+  try {
+    const saved = localStorage.getItem(TRANSCRIPT_MODE_KEY)
+    if (saved === 'compact' || saved === 'normal') return saved === 'compact'
+    const legacy = localStorage.getItem(LEGACY_COMPACT_KEY)
+    return legacy == null ? true : legacy !== 'false'
+  } catch (e) {
+    return true
+  }
+}
+
+function toggleTranscriptMode() {
+  compactMode.value = !compactMode.value
+  try {
+    localStorage.setItem(TRANSCRIPT_MODE_KEY, compactMode.value ? 'compact' : 'normal')
+  } catch (e) {
+    // storage may be unavailable
+  }
+}
+
+function isReasoningOpen(item) {
+  const explicit = reasoningOpen[stateKey(item.id)]
+  return explicit === undefined ? false : explicit
+}
+
+function toggleReasoning(item) {
+  const key = stateKey(item.id)
+  reasoningOpen[key] = !isReasoningOpen(item)
+}
+
+function isProcessOpen(item) {
+  return Boolean(groupOpen[stateKey(item.id)])
+}
+
+function toggleProcess(item) {
+  const key = stateKey(item.id)
+  groupOpen[key] = !isProcessOpen(item)
+}
+
+function stateKey(id) {
+  return `${store.current?.id || 'none'}:${id}`
+}
+
+function processSummary(turn) {
+  if (!turn.toolCount && !turn.processReplyCount && !turn.subagentCount) return '思考了一会儿'
+  return '已完成'
+}
+
+function durationLabel(milliseconds) {
+  if (milliseconds == null) return ''
+  if (milliseconds < 1000) return `${milliseconds} 毫秒`
+  const seconds = milliseconds / 1000
+  return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} 秒`
+}
+
+function reasoningPreview(text) {
+  const firstLine = String(text || '').split(/\r?\n/).find((line) => line.trim()) || ''
+  return firstLine.length > 120 ? `${firstLine.slice(0, 120)}…` : firstLine
+}
 
 watch(
   () => [items.value.length, store.running],
@@ -399,8 +527,48 @@ function formatTime(value) {
 
 .icon-action:hover {
   color: var(--accent-strong);
-  border-color: rgba(77, 107, 254, 0.35);
+  border-color: rgba(99, 91, 255, 0.35);
   background: var(--accent-soft);
+}
+
+.chat-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.chat-mode:hover {
+  border-color: rgba(99, 91, 255, 0.32);
+  color: var(--accent-strong);
+}
+
+.chat-mode.active {
+  border-color: rgba(99, 91, 255, 0.28);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.mode-count {
+  display: grid;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(99, 91, 255, 0.14);
+  color: var(--accent-strong);
+  font-family: var(--mono);
+  font-size: 9px;
 }
 
 .history-panel {
@@ -582,10 +750,10 @@ function formatTime(value) {
   align-items: center;
   justify-content: center;
   border-radius: 12px;
-  background: linear-gradient(135deg, #4d6bfe, #7c9bff);
+  background: linear-gradient(135deg, #635bff 0%, #7a73ff 55%, #00d4ff 100%);
   color: #fff;
   font-weight: 700;
-  box-shadow: 0 6px 16px rgba(77, 107, 254, 0.22);
+  box-shadow: 0 6px 16px rgba(99, 91, 255, 0.26);
 }
 
 .msg {
@@ -610,9 +778,9 @@ function formatTime(value) {
 }
 
 .user-bubble {
-  border: 1px solid #dfe5ff;
+  border: 1px solid rgba(99, 91, 255, 0.18);
   border-bottom-right-radius: 4px;
-  background: #eef2ff;
+  background: #f1f0ff;
   color: var(--heading);
 }
 
@@ -625,15 +793,15 @@ function formatTime(value) {
   align-items: center;
   justify-content: center;
   border-radius: 7px;
-  background: linear-gradient(135deg, #4d6bfe, #7c9bff);
+  background: linear-gradient(135deg, #635bff 0%, #7a73ff 55%, #00d4ff 100%);
   color: #fff;
   font-size: 10px;
   font-weight: 700;
 }
 
 .tool-avatar {
-  border: 1px solid #dfe5ff;
-  background: #eef2ff;
+  border: 1px solid rgba(99, 91, 255, 0.18);
+  background: #f1f0ff;
   color: var(--accent);
   font-size: 13px;
 }
@@ -650,35 +818,203 @@ function formatTime(value) {
   padding: 0;
 }
 
-.reasoning {
-  margin-bottom: 6px;
-  border: none;
+.turn-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  margin-left: 2px;
+  padding: 0;
 }
 
-.reasoning :deep(.el-collapse-item__header) {
-  height: 26px;
-  border-bottom: none;
+.turn-part {
+  min-width: 0;
+  margin-bottom: 8px;
+}
+
+.turn-final-answer {
+  min-width: 0;
+  color: var(--text);
+  line-height: 1.7;
+}
+
+.turn-tool .tool-card {
+  margin: 0;
+}
+
+.turn-notice {
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.reasoning-block {
+  margin-bottom: 8px;
+  overflow: hidden;
+  border-left: 2px solid rgba(99, 91, 255, 0.35);
+  border-radius: 0 8px 8px 0;
+  background: linear-gradient(90deg, rgba(99, 91, 255, 0.06), rgba(99, 91, 255, 0.015));
+}
+
+.reasoning-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
   background: transparent;
   color: var(--text-dim);
-  font-size: 12px;
+  font-family: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
 }
 
-.reasoning :deep(.el-collapse-item__wrap) {
-  border-bottom: none;
-  background: transparent;
+.reasoning-head:hover {
+  background: rgba(99, 91, 255, 0.06);
 }
 
-.reasoning :deep(.el-collapse-item__content) {
-  padding-bottom: 6px;
+.reasoning-mark {
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.reasoning-title {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.reasoning-meta {
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.reasoning-head .chev {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 10px;
 }
 
 .reasoning-text {
-  max-height: 180px;
+  max-height: 240px;
   overflow: auto;
+  padding: 8px 10px 9px;
+  border-top: 1px solid rgba(99, 91, 255, 0.08);
+  color: #46586c;
+  font-size: 11.8px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.turn-process {
+  margin-top: 16px;
+  border-top: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.turn-process-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.turn-process-summary:hover {
+  color: var(--heading);
+}
+
+.turn-process-state {
+  flex: 0 0 auto;
+  color: var(--heading);
+  font-weight: 600;
+}
+
+.turn-process-counts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-dim);
+}
+
+.turn-process-counts span + span::before {
+  content: '·';
+  margin-right: 8px;
+  color: #b0bccb;
+}
+
+.turn-process-duration {
+  margin-left: auto;
   color: var(--text-dim);
   font-family: var(--mono);
+  font-size: 10px;
+}
+
+.turn-process-summary .chev {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.turn-process-body {
+  padding: 10px 0 6px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.turn-process-body .turn-part {
+  margin-bottom: 10px;
+}
+
+.turn-process-body .tool-card {
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.turn-reasoning-preview {
+  display: grid;
+  grid-template-columns: auto auto minmax(40px, 1fr) auto auto;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.reasoning-preview {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reasoning-expand {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-strong);
+  font-family: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.turn-intermediate-reply {
+  padding: 4px 2px 4px 10px;
+  border-left: 2px solid var(--border);
+  color: var(--text-dim);
   font-size: 12px;
-  white-space: pre-wrap;
 }
 
 .interrupted {
@@ -753,8 +1089,8 @@ function formatTime(value) {
 }
 
 .composer-box:focus-within {
-  border-color: rgba(77, 107, 254, 0.4);
-  box-shadow: 0 6px 20px rgba(77, 107, 254, 0.12);
+  border-color: rgba(99, 91, 255, 0.4);
+  box-shadow: 0 6px 20px rgba(99, 91, 255, 0.12);
 }
 
 .composer-box :deep(.el-textarea__inner) {
@@ -793,7 +1129,14 @@ function formatTime(value) {
   }
 
   .avatar {
-    display: none;
+    display: flex;
+  }
+
+  .msg-assistant-turn > .avatar {
+    width: 22px;
+    height: 22px;
+    flex: 0 0 22px;
+    font-size: 9px;
   }
 
   .bubble {

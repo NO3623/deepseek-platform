@@ -15,8 +15,9 @@ public class ProxySettings {
     private volatile String upstream;
 
     public ProxySettings(@Value("${proxy.api-key:}") String apiKey,
+                         @Value("${proxy.legacy-api-key:}") String legacyApiKey,
                          @Value("${proxy.upstream}") String upstream) {
-        this.apiKey = apiKey;
+        this.apiKey = apiKey != null && !apiKey.isBlank() ? apiKey.trim() : legacyApiKey;
         this.upstream = upstream.replaceAll("/+$", "");
     }
 

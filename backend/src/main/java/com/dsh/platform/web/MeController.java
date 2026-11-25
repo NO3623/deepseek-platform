@@ -9,7 +9,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -24,10 +23,7 @@ public class MeController {
         UserEntity user = userRepository.findById(CurrentUser.id()).orElseThrow();
         return Map.of(
                 "user", Dtos.UserView.of(user),
-                "models", List.of(
-                        Map.of("id", "deepseek-flash", "name", "DeepSeek-V4.1-Flash"),
-                        Map.of("id", "deepseek-v4-pro", "name", "DeepSeek-V4-Pro")
-                )
+                "models", com.dsh.platform.runtime.ModelCatalog.models()
         );
     }
 

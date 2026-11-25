@@ -1,27 +1,19 @@
 <template>
   <div class="workspace-shell">
     <header class="topbar">
-      <div class="brand">
-        <span class="brand-mark">DS</span>
-        <div class="brand-text">
-          <strong>{{ appName }}</strong>
-          <small>SQL 数据加工 · 智能体协作</small>
-        </div>
-      </div>
-
       <div class="app-controls">
-        <div class="control">
-          <span class="control-label">应用</span>
-          <el-select v-model="selection.appId" size="small" class="select-app">
-            <el-option v-for="app in APPLICATIONS" :key="app.id" :label="app.id" :value="app.id" />
-          </el-select>
-        </div>
-
         <div class="control">
           <span class="control-label">场景</span>
           <el-select v-model="selection.scene" size="small" class="select-scene">
             <el-option label="开发自测" value="dev" />
             <el-option label="集成测试" value="integration" />
+          </el-select>
+        </div>
+
+        <div class="control">
+          <span class="control-label">应用</span>
+          <el-select v-model="selection.appId" size="small" class="select-app">
+            <el-option v-for="app in APPLICATIONS" :key="app.id" :label="app.id" :value="app.id" />
           </el-select>
         </div>
 
@@ -53,10 +45,6 @@
           <i class="dot"></i>{{ store.connected ? '实时连接' : '连接中…' }}
         </span>
         <span class="pill muted">{{ store.statusLabel }}</span>
-      </div>
-      <div class="topbar-right">
-        <span class="user-chip">{{ store.me?.displayName || '未登录' }}</span>
-        <router-link to="/admin" class="admin-link">管理后台</router-link>
       </div>
     </header>
 
@@ -106,13 +94,12 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { usePlatformStore } from '../stores/platform'
-import { APPLICATIONS, APP_NAME } from '../config'
+import { APPLICATIONS } from '../config'
 import LeftPane from '../components/LeftPane.vue'
 import FlowPane from '../components/FlowPane.vue'
 import ChatPane from '../components/ChatPane.vue'
 
 const STORAGE_KEY = 'dsh.topbar.selection.v1'
-const appName = APP_NAME
 const store = usePlatformStore()
 
 function initialSelection() {
@@ -336,11 +323,9 @@ function toggleRight() {
 
 onMounted(() => {
   initPanes()
-  store.bootstrap()
 })
 onUnmounted(() => {
   cleanupPanes()
-  store.closeSocket()
 })
 
 watch(
@@ -355,6 +340,12 @@ watch(
 </script>
 
 <style scoped>
+.topbar {
+  height: 46px;
+  flex: 0 0 46px;
+  padding: 0 14px;
+}
+
 .app-controls {
   display: flex;
   align-items: center;

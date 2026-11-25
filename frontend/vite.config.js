@@ -1,21 +1,24 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
+const backend = process.env.VITE_BACKEND_URL || 'http://localhost:8080'
+const wsBackend = backend.replace(/^http/, 'ws')
+
 export default defineConfig({
   plugins: [vue()],
   server: {
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://localhost:8080',
+        target: backend,
         changeOrigin: false
       },
       '/u': {
-        target: 'http://localhost:8080',
+        target: backend,
         changeOrigin: false
       },
       '/ws': {
-        target: 'ws://localhost:8080',
+        target: wsBackend,
         ws: true
       }
     }

@@ -19,6 +19,8 @@ platform:
   admin-token: dev-admin-token
   proxy:
     admin-url: http://localhost:8081
+  regression:
+    allow-private-webhooks: true
   runtime:
     mode: mock
     max-concurrent-global: 4

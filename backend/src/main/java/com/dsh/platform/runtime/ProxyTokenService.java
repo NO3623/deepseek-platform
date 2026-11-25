@@ -20,8 +20,8 @@ public class ProxyTokenService {
 
     private final PlatformProperties properties;
 
-    public String issue(UUID userId) {
-        String payload = userId.toString();
+    public String issue(UUID userId, UUID sessionId) {
+        String payload = userId + (sessionId == null ? "" : "|" + sessionId);
         String signature = sign(payload);
         return "pk_" + Base64.getUrlEncoder().withoutPadding()
                 .encodeToString((payload + "." + signature).getBytes(StandardCharsets.UTF_8));

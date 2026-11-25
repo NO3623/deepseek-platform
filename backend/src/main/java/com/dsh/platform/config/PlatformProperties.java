@@ -19,6 +19,22 @@ public class PlatformProperties {
 
     private Proxy proxy = new Proxy();
     private Runtime runtime = new Runtime();
+    private Credentials credentials = new Credentials();
+    private Regression regression = new Regression();
+
+    @Getter
+    @Setter
+    public static class Credentials {
+        /** AES key material for encrypting user tokens and notification targets. */
+        private String encryptionKey = "";
+    }
+
+    @Getter
+    @Setter
+    public static class Regression {
+        /** Allow webhook targets that resolve to localhost or private networks (dev only). */
+        private boolean allowPrivateWebhooks = false;
+    }
 
     @Getter
     @Setter
@@ -53,7 +69,9 @@ public class PlatformProperties {
         private int idleTimeoutMinutes = 30;
         private int maxConcurrentGlobal = 8;
         private int maxConcurrentPerUser = 2;
-        private String model = "deepseek-flash";
+        private String model = "deepseek-v4.1-flash";
+        /** Optional adapter-specific reasoning effort (e.g. low/high/max). */
+        private String reasoningEffort = "";
         private String provider = "deepseek-official";
         /** Optional override for the Messages compatible endpoint (points at llm-proxy). */
         private String llmBaseUrl = "";

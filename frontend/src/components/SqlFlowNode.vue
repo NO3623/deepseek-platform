@@ -60,13 +60,13 @@ const emit = defineEmits(['lineage', 'analysis'])
 }
 
 .sql-node.table {
-  border-color: rgba(77, 107, 254, 0.35);
-  background: #f8faff;
+  border-color: rgba(99, 91, 255, 0.32);
+  background: #f8f9ff;
 }
 
 .sql-node.job {
-  border-color: rgba(217, 138, 31, 0.35);
-  background: #fffaf2;
+  border-color: rgba(0, 212, 255, 0.34);
+  background: #f4fcff;
 }
 
 .node-badge {
@@ -83,13 +83,13 @@ const emit = defineEmits(['lineage', 'analysis'])
 }
 
 .table .node-badge {
-  background: rgba(77, 107, 254, 0.12);
+  background: rgba(99, 91, 255, 0.12);
   color: var(--accent-strong);
 }
 
 .job .node-badge {
-  background: rgba(217, 138, 31, 0.14);
-  color: #a16207;
+  background: rgba(0, 212, 255, 0.14);
+  color: #0e7490;
 }
 
 .node-main {
@@ -118,7 +118,7 @@ const emit = defineEmits(['lineage', 'analysis'])
   display: flex;
   gap: 6px;
   padding-top: 6px;
-  border-top: 1px solid rgba(217, 138, 31, 0.18);
+  border-top: 1px solid rgba(0, 212, 255, 0.2);
 }
 
 .node-action {
@@ -136,14 +136,14 @@ const emit = defineEmits(['lineage', 'analysis'])
 
 .node-action:hover {
   color: var(--accent-strong);
-  border-color: rgba(77, 107, 254, 0.35);
+  border-color: rgba(99, 91, 255, 0.35);
   background: var(--accent-soft);
 }
 
 .node-handle {
   width: 7px;
   height: 7px;
-  background: #c3cde0;
+  background: #cbd5e1;
   border: 1px solid #ffffff;
 }
 </style>

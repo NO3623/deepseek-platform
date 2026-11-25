@@ -118,13 +118,13 @@ function mountEditor() {
     EditorState.readOnly.of(true),
     EditorView.editable.of(false),
     EditorView.theme({
-      '&': { height: '100%', fontSize: '12.5px', backgroundColor: '#ffffff', color: '#202124' },
+      '&': { height: '100%', fontSize: '12.5px', backgroundColor: '#ffffff', color: '#0a2540' },
       '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--mono)' },
-      '.cm-gutters': { backgroundColor: '#f7f9fc', color: '#9aa3b2', borderRight: '1px solid #eef1f6' },
-      '.cm-activeLine': { backgroundColor: '#f4f6fb' },
-      '.cm-activeLineGutter': { backgroundColor: '#eef1f6' },
+      '.cm-gutters': { backgroundColor: '#f6f9fc', color: '#8798ad', borderRight: '1px solid #eef2f7' },
+      '.cm-activeLine': { backgroundColor: '#f6f9fc' },
+      '.cm-activeLineGutter': { backgroundColor: '#eef2f7' },
       '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
-        backgroundColor: '#dbe1ff'
+        backgroundColor: '#e3e2ff'
       }
     })
   ]

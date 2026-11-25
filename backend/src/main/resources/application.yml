@@ -33,6 +33,10 @@ platform:
   proxy:
     signing-secret: ${PROXY_SIGNING_SECRET:change-me-proxy-secret}
     admin-url: ${LLM_PROXY_ADMIN_URL:http://llm-proxy:8081}
+  credentials:
+    encryption-key: ${PLATFORM_CREDENTIAL_KEY:}
+  regression:
+    allow-private-webhooks: ${PLATFORM_ALLOW_PRIVATE_WEBHOOKS:false}
   runtime:
     mode: ${PLATFORM_RUNTIME_MODE:docker}
     image: ${DSH_RUNTIME_IMAGE:dsh-runtime:0.2.2-rc.1}
@@ -48,7 +52,8 @@ platform:
     idle-timeout-minutes: ${PLATFORM_IDLE_TIMEOUT_MINUTES:30}
     max-concurrent-global: 8
     max-concurrent-per-user: 2
-    model: ${DSH_MODEL:deepseek-flash}
+    model: ${DSH_MODEL:deepseek-v4.1-flash}
+    reasoning-effort: ${DSH_REASONING_EFFORT:}
     provider: ${DSH_PROVIDER:deepseek-official}
     llm-base-url: ${DSH_LLM_BASE_URL:}
     local:

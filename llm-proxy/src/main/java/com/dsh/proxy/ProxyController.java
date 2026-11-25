@@ -2,6 +2,8 @@ package com.dsh.proxy;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -11,6 +13,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.SequenceInputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -22,6 +26,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Streams DeepSeek Messages / Files API traffic to the upstream endpoint while
@@ -39,16 +44,21 @@ public class ProxyController {
     private static final Set<String> BLOCKED_RESPONSE_HEADERS = Set.of(
             "connection", "keep-alive", "transfer-encoding", "content-length",
             "content-encoding", "proxy-authenticate", "trailer", "upgrade");
+    private static final Pattern HTTP_HEADER_NAME =
+            Pattern.compile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
 
     private final ProxyTokenVerifier verifier;
     private final ProxySettings settings;
+    private final ObjectMapper mapper;
     private final HttpClient client;
 
     public ProxyController(ProxyTokenVerifier verifier,
                            ProxySettings settings,
+                           ObjectMapper mapper,
                            @Value("${proxy.connect-timeout-seconds:20}") long connectTimeoutSeconds) {
         this.verifier = verifier;
         this.settings = settings;
+        this.mapper = mapper;
         this.client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(connectTimeoutSeconds))
                 .followRedirects(HttpClient.Redirect.NORMAL)
@@ -74,31 +84,43 @@ public class ProxyController {
                 token = authorization.substring(7).trim();
             }
         }
-        Optional<UUID> userId = verifier.verify(token);
-        if (userId.isEmpty()) {
+        Optional<ProxyTokenVerifier.Verified> verified = verifier.verify(token);
+        if (verified.isEmpty()) {
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             response.setContentType("application/json");
             response.getWriter().write("{\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid proxy token\"}}");
             return;
         }
+        UUID userId = verified.get().userId();
 
         long started = System.nanoTime();
-        HttpRequest upstreamRequest = buildRequest(request, target);
+        HttpRequest upstreamRequest = buildRequest(request, target, verified.get());
         HttpResponse<InputStream> upstreamResponse =
                 client.send(upstreamRequest, HttpResponse.BodyHandlers.ofInputStream());
+        InputStream upstreamBody = upstreamResponse.body();
+        if (upstreamResponse.statusCode() >= 400) {
+            byte[] errorPrefix = upstreamBody.readNBytes(8192);
+            logUpstreamError(upstreamResponse.statusCode(), errorPrefix);
+            upstreamBody = new SequenceInputStream(new ByteArrayInputStream(errorPrefix), upstreamBody);
+        }
 
         response.setStatus(upstreamResponse.statusCode());
         upstreamResponse.headers().map().forEach((name, values) -> {
-            if (BLOCKED_RESPONSE_HEADERS.contains(name.toLowerCase(Locale.ROOT))) {
+            // Java's HTTP/2 client can expose pseudo/status metadata with an empty
+            // name. Never serialize pseudo-headers into the downstream HTTP/1 response.
+            if (name == null || !HTTP_HEADER_NAME.matcher(name).matches()
+                    || BLOCKED_RESPONSE_HEADERS.contains(name.toLowerCase(Locale.ROOT))) {
                 return;
             }
             for (String value : values) {
-                response.addHeader(name, value);
+                if (value != null && value.chars().noneMatch(ch -> ch == '\r' || ch == '\n' || ch == 0)) {
+                    response.addHeader(name, value);
+                }
             }
         });
-        response.setHeader("X-Proxy-User", userId.get().toString());
+        response.setHeader("X-Proxy-User", userId.toString());
 
-        try (InputStream body = upstreamResponse.body(); OutputStream out = response.getOutputStream()) {
+        try (InputStream body = upstreamBody; OutputStream out = response.getOutputStream()) {
             byte[] buffer = new byte[16 * 1024];
             int read;
             while ((read = body.read(buffer)) != -1) {
@@ -111,11 +133,37 @@ public class ProxyController {
         } finally {
             long millis = (System.nanoTime() - started) / 1_000_000L;
             log.info("{} {} -> {} in {} ms (user {})", request.getMethod(), request.getRequestURI(),
-                    upstreamResponse.statusCode(), millis, userId.get());
+                    upstreamResponse.statusCode(), millis, userId);
         }
     }
 
-    private HttpRequest buildRequest(HttpServletRequest request, String target) throws Exception {
+    /** Log only upstream error identifiers, never request or response content. */
+    private void logUpstreamError(int status, byte[] prefix) {
+        String type = "unknown";
+        String code = "unknown";
+        String message = "unavailable";
+        try {
+            JsonNode error = mapper.readTree(prefix).path("error");
+            if (error.isTextual()) {
+                type = error.asText();
+            } else {
+                type = error.path("type").asText(type);
+                code = error.path("code").asText(code);
+                message = error.path("message").asText(message);
+            }
+        } catch (Exception ignored) {
+            // Non-JSON upstream errors are still identified by their HTTP status.
+        }
+        message = message.replaceAll("(?i)(?:oc_)?sk_[A-Za-z0-9_-]{8,}", "<redacted-key>")
+                .replaceAll("pk_[A-Za-z0-9_-]+", "<redacted-proxy-token>")
+                .replaceAll("[\\r\\n\\t]+", " ");
+        if (message.length() > 240) message = message.substring(0, 240) + "…";
+        log.warn("LLM upstream rejected request: HTTP {}, type={}, code={}, message={}",
+                status, type, code, message);
+    }
+
+    private HttpRequest buildRequest(HttpServletRequest request, String target,
+                                     ProxyTokenVerifier.Verified verified) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(target));
         Enumeration<String> names = request.getHeaderNames();
         if (names != null) {
@@ -130,8 +178,17 @@ public class ProxyController {
                 }
             }
         }
-        builder.header("x-api-key", settings.apiKey());
-        builder.header("anthropic-version", request.getHeader("anthropic-version") == null
+        builder.setHeader("x-api-key", settings.apiKey());
+        builder.setHeader("authorization", "Bearer " + settings.apiKey());
+        builder.setHeader("user-agent", "dsh-platform-llm-proxy/1.0");
+        if (request.getHeader("x-opencode-session") == null
+                || request.getHeader("x-opencode-session").isBlank()) {
+            String sessionHeader = verified.sessionId() != null
+                    ? verified.sessionId().toString()
+                    : verified.userId().toString();
+            builder.setHeader("x-opencode-session", sessionHeader);
+        }
+        builder.setHeader("anthropic-version", request.getHeader("anthropic-version") == null
                 ? "2023-06-01" : request.getHeader("anthropic-version"));
 
         String method = request.getMethod();

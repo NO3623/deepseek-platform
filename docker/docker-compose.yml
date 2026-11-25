@@ -26,8 +26,10 @@ services:
       JAVA_TOOL_OPTIONS: -Xmx256m
       PROXY_SIGNING_SECRET: ${PROXY_SIGNING_SECRET:?set PROXY_SIGNING_SECRET}
       PLATFORM_ADMIN_TOKEN: ${PLATFORM_ADMIN_TOKEN:?set PLATFORM_ADMIN_TOKEN}
-      LLM_UPSTREAM: ${LLM_UPSTREAM:-https://api.deepseek.com/anthropic}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?set DEEPSEEK_API_KEY}
+      # OpenCode Go (preferred) or a legacy DeepSeek key. Never enters user containers.
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      LLM_UPSTREAM: ${LLM_UPSTREAM:-https://opencode.ai/inference/go}
     networks:
       - platform
       - dsh-internal
@@ -53,7 +55,8 @@ services:
       PLATFORM_DATA_MOUNT: /data
       PLATFORM_DATA_VOLUME: dsh-platform_platform-data
       DSH_LLM_BASE_URL: http://llm-proxy:8081/anthropic
-      DSH_MODEL: ${DSH_MODEL:-deepseek-flash}
+      DSH_MODEL: ${DSH_MODEL:-deepseek-v4.1-flash}
+      DSH_REASONING_EFFORT: ${DSH_REASONING_EFFORT:-}
       PLATFORM_SESSION_MEMORY: ${PLATFORM_SESSION_MEMORY:-2g}
       PLATFORM_SESSION_CPUS: ${PLATFORM_SESSION_CPUS:-2}
       PLATFORM_IDLE_TIMEOUT_MINUTES: ${PLATFORM_IDLE_TIMEOUT_MINUTES:-30}

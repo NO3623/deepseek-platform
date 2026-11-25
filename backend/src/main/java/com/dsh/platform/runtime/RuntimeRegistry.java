@@ -181,7 +181,10 @@ public class RuntimeRegistry {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("cwd", runtime.workingDirectory());
         params.put("provider", runtimeProps.getProvider());
-        params.put("model", session.getModel());
+        params.put("model", ModelCatalog.resolve(session.getModel()));
+        if (runtimeProps.getReasoningEffort() != null && !runtimeProps.getReasoningEffort().isBlank()) {
+            params.put("reasoningEffort", runtimeProps.getReasoningEffort().trim());
+        }
         params.put("approvalRequests", true);
         params.put("capabilities", Map.of("userQuestions", true));
         runtime.request("initialize", params, Duration.ofSeconds(90)).get(95, TimeUnit.SECONDS);

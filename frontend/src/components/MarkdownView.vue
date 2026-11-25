@@ -67,7 +67,7 @@ const html = computed(() => DOMPurify.sanitize(md.render(props.content || '')))
 .markdown-body code {
   font-family: var(--mono);
   font-size: 12px;
-  background: #eef1f6;
+  background: #eef2f7;
   padding: 1px 5px;
   border-radius: 4px;
 }
@@ -109,7 +109,7 @@ const html = computed(() => DOMPurify.sanitize(md.render(props.content || '')))
   padding: 4px 12px;
   border-left: 3px solid var(--accent);
   color: var(--text-dim);
-  background: rgba(77, 107, 254, 0.06);
+  background: rgba(99, 91, 255, 0.06);
 }
 
 .markdown-body a {
