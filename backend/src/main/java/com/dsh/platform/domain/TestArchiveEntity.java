@@ -73,6 +73,9 @@ public class TestArchiveEntity {
     @Column(name = "assertion_count", nullable = false)
     private int assertionCount;
 
+    @Column(name = "workspace_file_count", nullable = false)
+    private int workspaceFileCount;
+
     @Column(name = "snapshot_json", nullable = false, columnDefinition = "text")
     private String snapshotJson;
 

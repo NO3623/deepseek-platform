@@ -14,10 +14,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
 
@@ -30,6 +35,7 @@ public class ArchiveService {
     private final WorkflowRunRepository workflowRepository;
     private final WorkflowArtifactRepository artifactRepository;
     private final ObjectMapper mapper;
+    private final WorkspaceSnapshotService workspaceSnapshotService;
 
     @Transactional
     public PortalDtos.ArchiveDetail create(UUID userId, PortalDtos.ArchiveCreateRequest request) {
@@ -69,12 +75,20 @@ public class ArchiveService {
         } catch (ApiException e) {
             throw ApiException.conflict("归档校验失败：" + e.getMessage());
         }
+        validateAssertionsForArchive(assertionsContent);
+
+        WorkspaceSnapshotService.WorkspaceSnapshot workspace;
+        try {
+            workspace = workspaceSnapshotService.capture(userId, workflow.getSessionId());
+        } catch (IOException e) {
+            throw ApiException.badRequest("无法完整归档工作区测试数据：" + e.getMessage());
+        }
 
         int pointCount = pointsContent.path("testPoints").size();
         int assertionCount = assertionsContent.path("assertions").size();
 
         ObjectNode snapshot = mapper.createObjectNode();
-        snapshot.put("schemaVersion", 1);
+        snapshot.put("schemaVersion", 2);
         snapshot.put("name", name);
         snapshot.put("description", description);
         snapshot.put("targetTable", workflow.getTargetTable());
@@ -86,6 +100,7 @@ public class ArchiveService {
         source.put("sessionId", workflow.getSessionId().toString());
         putArtifact(snapshot.putObject("testPoints"), points, pointsContent);
         putArtifact(snapshot.putObject("assertions"), assertions, assertionsContent);
+        snapshot.set("workspace", workspaceSnapshotService.toJson(workspace));
 
         TestArchiveEntity entity = new TestArchiveEntity();
         entity.setUserId(userId);
@@ -104,17 +119,33 @@ public class ArchiveService {
         entity.setAssertionsHash(assertions.getContentHash());
         entity.setPointCount(pointCount);
         entity.setAssertionCount(assertionCount);
+        entity.setWorkspaceFileCount(workspace.files().size());
         entity.setSnapshotJson(writeJson(snapshot));
         entity = archiveRepository.save(entity);
         return new PortalDtos.ArchiveDetail(summary(entity), snapshot);
     }
 
+    private void validateAssertionsForArchive(JsonNode assertionsContent) {
+        for (JsonNode assertion : assertionsContent.path("assertions")) {
+            SqlSafetyChecker.Result result = SqlSafetyChecker.check(assertion.path("sql").asText());
+            if (!result.safe()) {
+                throw ApiException.conflict("断言未通过只读安全检查，暂不能归档："
+                        + assertion.path("id").asText() + " · " + result.reason());
+            }
+        }
+    }
+
     @Transactional(readOnly = true)
-    public List<PortalDtos.ArchiveSummary> list(UUID userId, UUID workflowId) {
-        List<TestArchiveEntity> archives = workflowId == null
-                ? archiveRepository.findByUserIdOrderByCreatedAtDesc(userId)
-                : archiveRepository.findByUserIdAndWorkflowRunIdOrderByCreatedAtDesc(userId, workflowId);
-        return archives.stream().map(this::summary).toList();
+    public PortalDtos.ArchivePage list(UUID userId, UUID workflowId, String q, int page, int size) {
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        String keyword = trimToNull(q);
+        Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Page<TestArchiveEntity> result = archiveRepository.search(
+                userId, workflowId, keyword == null ? "" : keyword, pageable);
+        List<PortalDtos.ArchiveSummary> items = result.getContent().stream().map(this::summary).toList();
+        return new PortalDtos.ArchivePage(items, result.getTotalElements(), safePage, safeSize,
+                result.getTotalPages());
     }
 
     @Transactional(readOnly = true)
@@ -153,6 +184,7 @@ public class ArchiveService {
         return new PortalDtos.ArchiveSummary(entity.getId(), entity.getName(), entity.getDescription(),
                 entity.getTargetTable(), entity.getSqlDialect(), entity.getWorkflowRunId(),
                 entity.getSessionId(), entity.getPointCount(), entity.getAssertionCount(),
+                entity.getWorkspaceFileCount(),
                 entity.getCreatedAt());
     }
 

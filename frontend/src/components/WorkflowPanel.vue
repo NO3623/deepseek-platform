@@ -171,7 +171,7 @@
               确认前请修订业务假设和待确认问题，并将其 status 设为 CONFIRMED。
             </p>
             <p v-if="canArchive" class="archive-hint">
-              测试要点和断言均已确认，可以归档为回归基线。
+              测试要点和断言均已确认；断言通过只读安全检查后即可归档。
             </p>
           </section>
 
@@ -209,7 +209,7 @@
           </el-form-item>
         </el-form>
         <p class="archive-note">
-          归档会固定当前已确认的测试要点和断言快照。之后继续修改工作流，不会改变既有归档。
+          归档会固定已确认的测试要点、断言，以及工作区中的 SQL/CSV/TSV/JSON/JSONL/TXT 文件内容和哈希（总量最多 10 MiB）。之后修改这些文件不会改变既有归档；首版只做只读安全检查，不连接数据库。
         </p>
         <template #footer>
           <el-button @click="archiveVisible = false">取消</el-button>
@@ -236,6 +236,7 @@ const creating = ref(false)
 const runningStage = ref('')
 const editorText = ref('')
 const archives = ref([])
+const archiveTotal = ref(0)
 const archiveVisible = ref(false)
 const archiving = ref(false)
 const archiveForm = reactive({ name: '', description: '' })
@@ -293,7 +294,7 @@ const canArchive = computed(() => Boolean(
   && pointsArtifact.value?.reviewStatus === 'APPROVED'
   && assertionsArtifact.value?.reviewStatus === 'APPROVED'
 ))
-const archiveCount = computed(() => archives.value.length)
+const archiveCount = computed(() => archiveTotal.value)
 
 const stages = computed(() => [
   {
@@ -435,12 +436,16 @@ async function loadArchives() {
   const workflowId = detail.value?.workflow?.id
   if (!workflowId) {
     archives.value = []
+    archiveTotal.value = 0
     return
   }
   try {
-    archives.value = await api.archives(workflowId)
+    const page = await api.archives({ workflowId, size: 100 })
+    archives.value = page.items
+    archiveTotal.value = page.total
   } catch (e) {
     archives.value = []
+    archiveTotal.value = 0
   }
 }
 
@@ -461,15 +466,15 @@ async function submitArchive() {
     ElMessage.warning('请填写归档名称')
     return
   }
-  archiving.value = true
+    archiving.value = true
   try {
-    const created = await api.createArchive({
+    await api.createArchive({
       workflowId: workflow.id,
       name: archiveForm.name.trim(),
       description: archiveForm.description.trim()
     })
-    archives.value = [created.summary, ...archives.value]
     archiveVisible.value = false
+    await loadArchives()
     ElMessage.success('已归档，可在回归测试中引用')
   } catch (e) {
     showError(e)

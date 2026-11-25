@@ -114,9 +114,19 @@ frontend/src/
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `POST` | `/api/archives` | 从工作流创建归档 |
-| `GET` | `/api/archives` | 归档列表，可选 `?workflowId=` |
+| `GET` | `/api/archives` | 归档列表，支持 `?workflowId=`、`?q=`、`?page=`、`?size=` |
 | `GET` | `/api/archives/{id}` | 归档详情（含快照） |
 | `DELETE` | `/api/archives/{id}` | 删除归档（被计划引用时 409） |
+
+列表接口做服务端分页与搜索：`page` 从 0 开始、`size` 默认 12（上限 100）、按 `createdAt` 降序；`q` 按名称和目标表模糊匹配（忽略大小写）。返回：
+
+```json
+{"items":[{"id":"<uuid>","name":"...","targetTable":"...","pointCount":2,
+  "assertionCount":3,"workspaceFileCount":1,"createdAt":"..."}],
+ "total":37,"page":0,"size":12,"totalPages":4}
+```
+
+`workflowId` 用于工作流详情页的归档计数（`size=100`）；回归页归档库走默认分页，配合搜索框和卡片/表格视图切换。
 
 创建请求：
 
@@ -124,7 +134,7 @@ frontend/src/
 {"workflowId":"<uuid>","name":"销售日报-20261123","description":"首次基线"}
 ```
 
-创建前要求测试要点与断言均为最新 `APPROVED` 产物，否则返回 `409`。
+创建前要求测试要点与断言均为最新 `APPROVED` 产物，断言 SQL 还必须通过只读安全检查，否则返回 `409`。归档快照包含批准的要点和断言全文，以及会话工作区内 UTF-8 的 `.sql`、`.csv`、`.tsv`、`.json`、`.jsonl`、`.txt` 文件全文和 SHA-256；最多 100 个文件、单文件 1 MiB、总量 10 MiB，超限时拒绝归档而不截断。测试数据请使用合成或脱敏内容。
 
 ### 4.3 回归
 
@@ -154,9 +164,13 @@ frontend/src/
 ```json
 {"status":"SUCCEEDED","mode":"DRY_RUN","triggerType":"MANUAL",
  "summary":{"total":2,"passed":2,"blocked":0,"highRisk":1,
-   "items":[{"assertionId":"a1","verdict":"PASS","reason":"只读语句"}]},
+   "items":[{"assertionId":"a1","verdict":"PASS","reason":"只读语句"}],
+   "workspaceChanges":{"status":"CHECKED","changed":true,
+     "added":["fixtures/new.csv"],"modified":["prepare.sql"],"deleted":[]}},
  "notificationStatus":"SKIPPED"}
 ```
+
+执行前以归档 session 的当前工作区和快照哈希比较；新增、修改、删除的文件会标记在执行历史和详情中，但不会阻断后续断言扫描。旧版归档没有文件快照时标为 `BASELINE_NOT_CAPTURED`；检查异常标为 `CHECK_FAILED`，都不阻断执行。当前 `DRY_RUN` 仅做只读安全扫描，不连接数据库，因此不能代表真实测试数据验证通过。
 
 ## 5. 安全实现要点
 
@@ -180,6 +194,7 @@ mvn test
 
 - `SecretCipherTest`：加解密往返、随机 IV、密文不含明文；
 - `SqlSafetyCheckerTest`：只读语句通过，写操作、多语句、非 SELECT 被拦截；
+- `WorkspaceSnapshotServiceTest`：测试文件快照、SHA-256、增删改识别、超限拒绝；
 - `SshPublicKeyTest`：合法/非法公钥、指纹稳定；
 - 现有工作流测试保持通过。
 
@@ -194,16 +209,17 @@ npm run build
 
 1. 用 `/u/<token>` 登录，确认顶部五个菜单默认只显示图标、当前页面菜单默认展开，悬浮其余菜单时展开图标和文字且可切换页面；
 2. 凭证页保存模型 Token 与 SSH 公钥，刷新后仍显示脱敏信息，删除成功；
-3. 智能测试中完成工作流两个阶段并确认；
-4. 点击“归档”，在回归页看到该归档；
-5. 新建计划（可填 `0 */5 * * * *`），手动执行；
-6. 执行历史中出现 `DRY_RUN` 记录，断言被安全扫描，通知状态可见；
+3. 智能测试中完成工作流两个阶段并确认，归档一份 `.sql` 与 `.csv` 测试文件；
+4. 确认归档库显示测试数据文件数量，归档详情快照包含文件内容、哈希与断言；
+5. 新建计划（可填 `0 */5 * * * *`），先不修改工作区并手动执行，确认文件检查无变更；
+6. 修改/新增/删除归档中的工作区文件后再执行，确认历史显示变更文件列表，断言扫描仍完成且运行状态不因变更被阻断；
 7. 沙箱执行、运营统计显示占位说明。
 
 ## 7. 已知限制
 
 - 用户模型 Token 尚未接入真实 DSH 路由，只完成安全存储和状态展示。
-- 回归执行为 dry-run 安全扫描，不连接数据库；真实执行依赖沙箱执行模块。
+- 归档前通过人工确认和只读安全检查；当前智能测试/回归尚未接入数据库执行器，不能将 dry-run 安全扫描说成真实测试通过。
+- 工作区快照目前只纳入 UTF-8 文本 SQL/CSV/TSV/JSON/JSONL/TXT；二进制、大文件和其他格式不会被静默截断，超限会拒绝归档。
 - 邮件通知未接入 SMTP，记录为 `NOT_CONFIGURED`。
 - 定时调度按单实例设计；多实例部署需要数据库抢占或分布式锁。
 - 删除计划会同时删除其执行历史，当前不提供软删除。

@@ -31,6 +31,7 @@ public class RegressionRunner {
     private final TestArchiveRepository archiveRepository;
     private final NotificationSender notificationSender;
     private final ObjectMapper mapper;
+    private final WorkspaceSnapshotService workspaceSnapshotService;
 
     public void execute(UUID runId) {
         RegressionRunEntity run = runRepository.findById(runId).orElse(null);
@@ -46,10 +47,23 @@ public class RegressionRunner {
                     .orElseThrow(() -> new IllegalStateException("归档已不存在"));
             JsonNode assertions = mapper.readTree(archive.getSnapshotJson())
                     .path("assertions").path("content").path("assertions");
+            WorkspaceSnapshotService.ChangeReport workspaceChanges;
+            try {
+                JsonNode archivedWorkspace = mapper.readTree(archive.getSnapshotJson()).path("workspace");
+                workspaceChanges = workspaceSnapshotService.compare(
+                        archivedWorkspace, archive.getUserId(), archive.getSessionId());
+            } catch (Exception e) {
+                log.warn("Cannot compare workspace with archive baseline for regression run {}: {}",
+                        runId, e.getMessage());
+                workspaceChanges = new WorkspaceSnapshotService.ChangeReport(
+                        "CHECK_FAILED", false, java.util.List.of(), java.util.List.of(), java.util.List.of(),
+                        "无法检查工作区文件变化；本次回归仍继续执行");
+            }
 
             ObjectNode summary = mapper.createObjectNode();
             summary.put("mode", "DRY_RUN");
             summary.put("note", "首版为 dry-run 安全扫描，未连接数据库。");
+            summary.set("workspaceChanges", mapper.valueToTree(workspaceChanges));
             ArrayNode items = summary.putArray("items");
             int total = 0;
             int passed = 0;

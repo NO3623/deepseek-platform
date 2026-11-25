@@ -314,9 +314,11 @@ public class RegressionService {
         int blocked = summary == null ? 0 : summary.path("blocked").asInt();
         int highRisk = summary == null ? 0 : summary.path("highRisk").asInt();
         JsonNode items = summary == null ? mapper.createArrayNode() : summary.path("items");
+        JsonNode workspaceChanges = summary == null ? mapper.createObjectNode()
+                : summary.path("workspaceChanges");
         return new PortalDtos.RunView(run.getId(), run.getPlanId(), planName, run.getArchiveId(),
                 archiveName, run.getStatus(), run.getMode(), run.getTriggerType(),
-                total, passed, blocked, highRisk, items, run.getErrorMessage(),
+                total, passed, blocked, highRisk, items, workspaceChanges, run.getErrorMessage(),
                 run.getNotificationStatus(), run.getNotificationMessage(),
                 run.getCreatedAt(), run.getStartedAt(), run.getFinishedAt());
     }

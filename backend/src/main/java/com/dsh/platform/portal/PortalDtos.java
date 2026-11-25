@@ -3,6 +3,7 @@ package com.dsh.platform.portal;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 public final class PortalDtos {
@@ -51,7 +52,17 @@ public final class PortalDtos {
             UUID sessionId,
             int pointCount,
             int assertionCount,
+            int workspaceFileCount,
             Instant createdAt
+    ) {
+    }
+
+    public record ArchivePage(
+            List<ArchiveSummary> items,
+            long total,
+            int page,
+            int size,
+            int totalPages
     ) {
     }
 
@@ -100,6 +111,7 @@ public final class PortalDtos {
             int blocked,
             int highRisk,
             JsonNode items,
+            JsonNode workspaceChanges,
             String errorMessage,
             String notificationStatus,
             String notificationMessage,

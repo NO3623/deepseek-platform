@@ -44,10 +44,10 @@
 归档只能由**已确认**的工作流产物生成：
 
 - 最新 `TEST_POINTS` 产物必须是 `APPROVED`；
-- 最新 `ASSERTIONS` 产物必须是 `APPROVED`；
+- 最新 `ASSERTIONS` 产物必须是 `APPROVED`，且断言 SQL 通过只读安全检查；
 - 断言到测试要点的引用必须仍然成立。
 
-归档是**不可变快照**：保存产物 ID、版本、内容哈希和完整 JSON 内容。之后工作流继续修订，不会改变既有归档。
+归档是**不可变快照**：保存产物 ID、版本、内容哈希和完整 JSON 内容，同时快照会话工作区内 UTF-8 编码的 SQL/CSV/TSV/JSON/JSONL/TXT 测试数据文件及 SHA-256（单文件最多 1 MiB、总量最多 10 MiB）。归档内容不会随工作流或文件后续修改而改变。当前通过门槛是产物人工确认 + 只读安全扫描，不代表已经连接数据库完成真实测试。
 
 ### 3.2 数据模型
 
@@ -57,9 +57,10 @@
 - `target_table`、`target_fields_json`、`sql_dialect`：执行上下文；
 - `points_artifact_id / points_version / points_hash`；
 - `assertions_artifact_id / assertions_version / assertions_hash`；
-- `point_count`、`assertion_count`：列表展示；
-- `snapshot_json`：归档时的完整产物快照；
+- `point_count`、`assertion_count`、`workspace_file_count`：列表展示；
+- `snapshot_json`：归档时的完整产物及工作区测试数据文件快照；
 - `name` 在用户内唯一，删除被回归计划引用的归档会返回冲突。
+- 归档库列表服务端分页（`page`/`size`）并按 `createdAt` 降序；支持按名称和目标表搜索（`q`），前端提供卡片/表格视图切换。
 
 ### 3.3 交互
 
@@ -102,11 +103,13 @@ Cron 采用 Spring 六段式（秒 分 时 日 月 周），兼容用户输入�
 
 当前仓库没有数据库执行器和沙箱，首版回归执行明确为 **dry-run 安全扫描**，不连接任何数据库：
 
-1. 逐条读取归档中的断言；
-2. 校验 SQL 为单条只读语句（`SELECT` / `WITH` 开头）；
-3. 拒绝包含 `INSERT / UPDATE / DELETE / MERGE / DROP / ALTER / CREATE / TRUNCATE / GRANT / CALL / EXECUTE / OVERWRITE` 等写操作关键词的语句；
-4. 输出每条断言的 `PASS（通过安全检查）/ BLOCKED（被拦截）`；
-5. 所有断言通过安全检查时记为 `SUCCEEDED`，任一条被拦截记为 `FAILED`。
+1. 比对归档工作区快照与原会话当前 SQL/测试数据文件，记录新增、修改和删除；
+2. 文件变化以警告标记在执行记录中，但不取消或阻断本次回归；
+3. 逐条读取归档中的断言；
+4. 校验 SQL 为单条只读语句（`SELECT` / `WITH` 开头）；
+5. 拒绝包含 `INSERT / UPDATE / DELETE / MERGE / DROP / ALTER / CREATE / TRUNCATE / GRANT / CALL / EXECUTE / OVERWRITE` 等写操作关键词的语句；
+6. 输出每条断言的 `PASS（通过安全检查）/ BLOCKED（被拦截）`；
+7. 所有断言通过安全检查时记为 `SUCCEEDED`，任一条被拦截记为 `FAILED`。工作区文件变更本身不影响此状态。
 
 页面必须显示“DRY_RUN / 未连接数据库”，不能把安全扫描表述为真实测试通过。真实执行将在沙箱执行模块接入。
 

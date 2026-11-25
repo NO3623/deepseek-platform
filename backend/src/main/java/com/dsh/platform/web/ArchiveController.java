@@ -10,7 +10,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -32,8 +31,11 @@ public class ArchiveController {
     }
 
     @GetMapping
-    public List<PortalDtos.ArchiveSummary> list(@RequestParam(required = false) UUID workflowId) {
-        return archiveService.list(CurrentUser.id(), workflowId);
+    public PortalDtos.ArchivePage list(@RequestParam(required = false) UUID workflowId,
+                                       @RequestParam(required = false) String q,
+                                       @RequestParam(defaultValue = "0") int page,
+                                       @RequestParam(defaultValue = "12") int size) {
+        return archiveService.list(CurrentUser.id(), workflowId, q, page, size);
     }
 
     @GetMapping("/{id}")

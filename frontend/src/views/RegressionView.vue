@@ -16,30 +16,84 @@
 
     <section class="archive-strip">
       <div class="strip-head">
-        <div>
+        <div class="strip-title">
           <h2>归档库</h2>
-          <p>归档保存测试要点与断言快照；回归计划引用归档，不会随工作流修改而变化。</p>
+          <p>归档固定测试要点、断言和工作区测试数据；计划执行前会检查文件变更，标记后仍继续执行。</p>
         </div>
-        <span class="strip-count">{{ archives.length }} 个基线</span>
+        <div class="strip-tools">
+          <el-input
+            v-model="archiveSearch"
+            class="archive-search"
+            size="small"
+            placeholder="搜索名称或目标表"
+            clearable
+          >
+            <template #prefix><el-icon><Search /></el-icon></template>
+          </el-input>
+          <el-radio-group v-model="archiveView" size="small">
+            <el-radio-button value="cards">卡片</el-radio-button>
+            <el-radio-button value="table">表格</el-radio-button>
+          </el-radio-group>
+          <span class="strip-count">
+            共 {{ archiveTotal }} 个基线
+            <template v-if="archiveSearch.trim()"> · 筛选后 {{ archiveTotal }}</template>
+          </span>
+        </div>
       </div>
-      <div v-if="!archives.length" class="empty-inline">
-        还没有归档。请到“智能测试”完成测试要点和断言确认，然后点击工作流详情中的“归档”。
+
+      <div v-if="archiveLoading && !archives.length" class="empty-inline">正在加载归档库…</div>
+      <div v-else-if="!archiveTotal" class="empty-inline">
+        {{ archiveSearch.trim()
+          ? `没有匹配“${archiveSearch.trim()}”的归档。`
+          : '还没有归档。请到“智能测试”确认测试要点和断言，并通过只读安全检查后归档。' }}
       </div>
-      <div v-else class="archive-cards">
-        <button
-          v-for="archive in archives"
-          :key="archive.id"
-          type="button"
-          class="archive-card"
-          :class="{ active: draft?.archiveId === archive.id }"
-          @click="chooseArchive(archive.id)"
+      <template v-else>
+        <div v-if="archiveView === 'cards'" class="archive-cards">
+          <button
+            v-for="archive in archives"
+            :key="archive.id"
+            type="button"
+            class="archive-card"
+            :class="{ active: draft?.archiveId === archive.id }"
+            @click="chooseArchive(archive.id)"
+          >
+            <strong>{{ archive.name }}</strong>
+            <span>{{ archive.targetTable || '未指定目标表' }}</span>
+            <small>{{ archive.pointCount }} 要点 · {{ archive.assertionCount }} 断言</small>
+            <small>{{ archive.workspaceFileCount }} 份测试数据/脚本文件</small>
+            <small>{{ formatDate(archive.createdAt) }}</small>
+          </button>
+        </div>
+        <el-table
+          v-else
+          :data="archives"
+          size="small"
+          class="archive-table"
+          :row-class-name="archiveRowClass"
+          @row-click="chooseArchive"
         >
-          <strong>{{ archive.name }}</strong>
-          <span>{{ archive.targetTable || '未指定目标表' }}</span>
-          <small>{{ archive.pointCount }} 要点 · {{ archive.assertionCount }} 断言</small>
-          <small>{{ formatDate(archive.createdAt) }}</small>
-        </button>
-      </div>
+          <el-table-column prop="name" label="归档名称" min-width="190" sortable show-overflow-tooltip />
+          <el-table-column prop="targetTable" label="目标表" min-width="150" sortable show-overflow-tooltip />
+          <el-table-column prop="pointCount" label="要点" width="72" sortable align="right" />
+          <el-table-column prop="assertionCount" label="断言" width="72" sortable align="right" />
+          <el-table-column prop="workspaceFileCount" label="文件" width="72" sortable align="right" />
+          <el-table-column prop="createdAt" label="归档时间" width="132" sortable>
+            <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+          </el-table-column>
+        </el-table>
+
+        <div v-if="archiveTotal > archiveSize" class="archive-pagination">
+          <el-pagination
+            v-model:current-page="archivePage"
+            :page-size="archiveSize"
+            :total="archiveTotal"
+            layout="prev, pager, next"
+            background
+            small
+            @current-change="onArchivePageChange"
+          />
+        </div>
+      </template>
     </section>
 
     <div class="regression-layout">
@@ -161,6 +215,38 @@
                 </el-tag>
               </template>
             </el-table-column>
+            <el-table-column label="文件检查" width="116">
+              <template #default="{ row }">
+                <el-tag
+                  v-if="row.workspaceChanges?.changed"
+                  size="small"
+                  type="warning"
+                  effect="plain"
+                >
+                  发现变更 {{ workspaceChangeCount(row.workspaceChanges) }}
+                </el-tag>
+                <el-tag
+                  v-else-if="row.workspaceChanges?.status === 'CHECKED'"
+                  size="small"
+                  type="success"
+                  effect="plain"
+                >
+                  无变更
+                </el-tag>
+                <el-tag
+                  v-else-if="row.workspaceChanges?.status === 'BASELINE_NOT_CAPTURED'"
+                  size="small"
+                  type="info"
+                  effect="plain"
+                >
+                  无历史基线
+                </el-tag>
+                <el-tag v-else-if="row.workspaceChanges?.status === 'CHECK_FAILED'" size="small" type="warning" effect="plain">
+                  检查异常
+                </el-tag>
+                <span v-else class="muted">—</span>
+              </template>
+            </el-table-column>
             <el-table-column label="断言" min-width="138">
               <template #default="{ row }">
                 <span :class="{ 'text-danger': row.blocked > 0 }">
@@ -197,6 +283,41 @@
           <div><span>耗时</span><strong>{{ duration(activeRun) }}</strong></div>
         </div>
         <p class="run-note">dry-run 安全扫描不连接数据库，结果不代表真实数据测试通过。</p>
+        <el-alert
+          v-if="activeRun.workspaceChanges?.changed"
+          class="workspace-change-alert"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="归档后工作区文件发生变更；本次执行未被阻断"
+          :description="workspaceChangeItems(activeRun.workspaceChanges).join('；')"
+        />
+        <el-alert
+          v-else-if="activeRun.workspaceChanges?.status === 'CHECK_FAILED'"
+          class="workspace-change-alert"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="无法完成文件变更检查；本次执行仍继续"
+          :description="activeRun.workspaceChanges.message"
+        />
+        <el-alert
+          v-else-if="activeRun.workspaceChanges?.status === 'BASELINE_NOT_CAPTURED'"
+          class="workspace-change-alert"
+          type="info"
+          :closable="false"
+          show-icon
+          title="此归档没有工作区文件基线"
+          :description="activeRun.workspaceChanges.message"
+        />
+        <el-alert
+          v-else-if="activeRun.workspaceChanges?.status === 'CHECKED'"
+          class="workspace-change-alert"
+          type="success"
+          :closable="false"
+          show-icon
+          title="工作区文件与归档基线一致"
+        />
         <el-table :data="activeRun.items || []" size="small" empty-text="没有断言明细">
           <el-table-column prop="assertionId" label="断言 ID" min-width="150" show-overflow-tooltip />
           <el-table-column prop="description" label="说明" min-width="210" show-overflow-tooltip />
@@ -223,8 +344,9 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Search } from '@element-plus/icons-vue'
 import { api } from '../api'
 import { formatDateTime } from '../format'
 
@@ -239,6 +361,14 @@ const running = ref(false)
 
 const runVisible = ref(false)
 const activeRun = ref(null)
+
+const archiveView = ref('cards')
+const archiveSearch = ref('')
+const archivePage = ref(1)
+const archiveSize = ref(12)
+const archiveTotal = ref(0)
+const archiveLoading = ref(false)
+let archiveSearchTimer = null
 
 const selectedPlan = computed(() => plans.value.find((plan) => plan.id === selectedId.value) || null)
 const canSave = computed(() =>
@@ -289,8 +419,13 @@ function startNew() {
   }
 }
 
-function chooseArchive(archiveId) {
-  if (draft.value) draft.value.archiveId = archiveId
+function chooseArchive(archiveOrId) {
+  const id = typeof archiveOrId === 'string' ? archiveOrId : archiveOrId?.id
+  if (draft.value && id) draft.value.archiveId = id
+}
+
+function archiveRowClass({ row }) {
+  return row.id === draft.value?.archiveId ? 'archive-row-active' : ''
 }
 
 function onPresetChange(value) {
@@ -303,11 +438,43 @@ function onPresetChange(value) {
   }
 }
 
+async function loadArchives() {
+  archiveLoading.value = true
+  try {
+    const result = await api.archives({
+      q: archiveSearch.value.trim() || undefined,
+      page: archivePage.value - 1,
+      size: archiveSize.value
+    })
+    archives.value = result.items
+    archiveTotal.value = result.total
+    if (result.totalPages > 0 && archivePage.value > result.totalPages) {
+      archivePage.value = result.totalPages
+      await loadArchives()
+    }
+  } catch (e) {
+    ElMessage.error(e.message || '加载归档库失败')
+  } finally {
+    archiveLoading.value = false
+  }
+}
+
+function onArchivePageChange() {
+  loadArchives()
+}
+
+watch(archiveSearch, () => {
+  clearTimeout(archiveSearchTimer)
+  archiveSearchTimer = setTimeout(() => {
+    archivePage.value = 1
+    loadArchives()
+  }, 300)
+})
+
 async function refreshAll() {
   loading.value = true
   try {
-    const [archiveList, planList] = await Promise.all([api.archives(), api.regressionPlans()])
-    archives.value = archiveList
+    const [planList] = await Promise.all([api.regressionPlans(), loadArchives()])
     plans.value = planList
     if (selectedId.value) {
       const plan = planList.find((item) => item.id === selectedId.value)
@@ -478,6 +645,20 @@ function duration(run) {
   return `${(ms / 1000).toFixed(1)} s`
 }
 
+function workspaceChangeItems(report) {
+  return [
+    ...(report?.added || []).map((path) => `新增：${path}`),
+    ...(report?.modified || []).map((path) => `修改：${path}`),
+    ...(report?.deleted || []).map((path) => `删除：${path}`)
+  ]
+}
+
+function workspaceChangeCount(report) {
+  return (report?.added?.length || 0)
+    + (report?.modified?.length || 0)
+    + (report?.deleted?.length || 0)
+}
+
 function formatDate(value) {
   if (!value) return ''
   const date = new Date(value)
@@ -486,6 +667,7 @@ function formatDate(value) {
 }
 
 onMounted(refreshAll)
+onUnmounted(() => clearTimeout(archiveSearchTimer))
 </script>
 
 <style scoped>
@@ -500,10 +682,22 @@ onMounted(refreshAll)
 
 .strip-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px 16px;
   margin-bottom: 12px;
+}
+
+.strip-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.archive-search {
+  width: 220px;
 }
 
 .strip-head h2 {
@@ -530,10 +724,23 @@ onMounted(refreshAll)
 }
 
 .archive-cards {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
   gap: 10px;
-  overflow-x: auto;
-  padding-bottom: 3px;
+}
+
+.archive-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.archive-table {
+  border-radius: 8px;
+}
+
+.archive-table :deep(tr.archive-row-active > td.el-table__cell) {
+  background-color: rgba(99, 91, 255, 0.07);
 }
 
 .archive-card {
@@ -807,6 +1014,10 @@ onMounted(refreshAll)
   margin: 0 0 10px;
   color: var(--text-dim);
   font-size: 10.5px;
+}
+
+.workspace-change-alert {
+  margin-bottom: 10px;
 }
 
 .run-notify {

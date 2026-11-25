@@ -93,8 +93,15 @@ export const api = {
     request('/api/credentials/ssh-keys', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) }),
   deleteSshKey: (id) => request(`/api/credentials/ssh-keys/${id}`, { method: 'DELETE' }),
 
-  archives: (workflowId) =>
-    request(`/api/archives${workflowId ? `?workflowId=${encodeURIComponent(workflowId)}` : ''}`),
+  archives: ({ workflowId, q, page, size } = {}) => {
+    const params = new URLSearchParams()
+    if (workflowId) params.set('workflowId', workflowId)
+    if (q) params.set('q', q)
+    if (page != null) params.set('page', page)
+    if (size != null) params.set('size', size)
+    const qs = params.toString()
+    return request(`/api/archives${qs ? `?${qs}` : ''}`)
+  },
   archive: (id) => request(`/api/archives/${id}`),
   createArchive: (payload) =>
     request('/api/archives', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) }),
