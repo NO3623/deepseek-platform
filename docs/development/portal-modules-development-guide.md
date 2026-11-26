@@ -269,11 +269,12 @@ Windows：
 
 ```powershell
 cd docker
-.\rebuild.bat                  # backend + nginx
+.\rebuild.bat                  # backend + llm-proxy + nginx
 .\rebuild.bat frontend         # only the static UI
 .\rebuild.bat backend          # only the API
 .\rebuild.bat llm-proxy        # only the model proxy
-.\rebuild.bat all --no-cache   # every buildable service, no cache
+.\rebuild.bat runtime          # only the DSH runtime image
+.\rebuild.bat all --no-cache   # app images + DSH runtime, no cache
 ```
 
 Linux / macOS：
@@ -284,10 +285,11 @@ chmod +x rebuild.sh
 ./rebuild.sh
 ./rebuild.sh frontend
 ./rebuild.sh llm-proxy
+./rebuild.sh runtime
 ./rebuild.sh all --no-cache
 ```
 
-脚本依次执行：检查 Docker、Compose 和 `.env` → 构建镜像 → `up -d` 重建容器 → 等待 `/api/health` → 校验 nginx 镜像内是否包含新前端 bundle → 输出访问地址。构建失败时不会替换正在运行的容器。更新后浏览器使用 `Ctrl + F5` 强制刷新。
+默认只构建 backend、llm-proxy、nginx；不重复构建耗时较长的 DSH runtime。只有改了 `runtime/` 时再执行 `rebuild.bat runtime` 或 `rebuild.bat all`。脚本校验 Compose 配置后构建镜像，并用 `up --no-build --pull never --force-recreate` 重建被选中的应用服务，不重启 PostgreSQL；默认不拉取 Docker Hub 基础镜像，可通过 `--pull` 显式更新基础镜像。之后检查健康接口和前端 HTTP 响应。构建失败时不会开始替换容器；健康检查失败会返回非零并输出相关日志。更新后浏览器使用 `Ctrl + F5` 强制刷新。
 
 ## 9. 开发态启动脚本
 
@@ -342,16 +344,15 @@ DSH_MODEL=deepseek-v4.1-flash
 
 ### 10.2 重建服务
 
-本次适配涉及 `backend`、`llm-proxy` 和 DSH runtime：
+本次适配涉及 `backend`、`llm-proxy` 和前端；若未修改 Runtime 源码，不必重建 DSH runtime：
 
 ```powershell
 cd docker
-docker build -t dsh-runtime:0.2.2-rc.1 ..\runtime
 docker compose build backend llm-proxy nginx
-docker compose up -d --force-recreate backend llm-proxy nginx
+docker compose up -d --no-build --pull never --force-recreate backend llm-proxy nginx
 ```
 
-或直接从仓库根目录运行 `docker\rebuild.bat`；默认重建 DSH runtime、backend、llm-proxy 和 nginx。仅改前端可用 `docker\rebuild.bat frontend`，仅改代理可用 `docker\rebuild.bat llm-proxy`。
+或从仓库根目录运行 `docker\rebuild.bat`；默认重建 backend、llm-proxy 和 nginx。仅改前端可用 `docker\rebuild.bat frontend`；改了 Runtime 源码再用 `docker\rebuild.bat all`。
 
 OpenCode Go 只解决模型调用；DSH 会话仍然需要本地构建 `dsh-runtime:0.2.2-rc.1`：
 

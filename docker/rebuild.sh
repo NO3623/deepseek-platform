@@ -1,57 +1,83 @@
 #!/usr/bin/env bash
-# Rebuild the Docker images for this platform and recreate the containers.
-# Docker images are immutable snapshots: changing source code on the host does
-# not affect a running container until the image is rebuilt.
+# Rebuild current source into local images and recreate only the app services.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
 SERVICES=("backend" "llm-proxy" "nginx")
+RESTART_SERVICES=("backend" "llm-proxy" "nginx")
+BUILD_RUNTIME=0
+RUNTIME_ONLY=0
+SERVICE_SELECTION=0
+ALL_SERVICES=0
 NO_CACHE=()
-BUILD_RUNTIME=1
+PULL=()
 
 usage() {
   cat <<'EOF'
-Usage: ./rebuild.sh [all|backend|llm-proxy|frontend] [--no-cache] [--skip-runtime]
+Usage: ./rebuild.sh [all|backend|llm-proxy|frontend|runtime] [--with-runtime|--skip-runtime] [--no-cache] [--pull]
 
-  (no option)   Rebuild DSH runtime + backend + llm-proxy + nginx
-  backend       Rebuild DSH runtime + backend, then recreate containers
-  llm-proxy     Rebuild only the llm-proxy image
-  frontend      Rebuild only the nginx/frontend image
-  all           Rebuild DSH runtime and every buildable service
-  --skip-runtime Skip the DSH runtime image rebuild
-  --no-cache    Disable Docker build cache
+  (no option)       Rebuild backend + llm-proxy + nginx; recreate these app services
+  backend           Rebuild/recreate backend only
+  llm-proxy         Rebuild/recreate llm-proxy only
+  frontend          Rebuild/recreate the nginx frontend only
+  runtime           Build only the DSH runtime image; do not restart services
+  all               Rebuild app images + DSH runtime; recreate app services only
+  --with-runtime    Also rebuild the DSH runtime for the selected app build
+  --skip-runtime    Skip runtime even with "all"
+  --no-cache        Disable Docker build cache
+  --pull            Pull newer Dockerfile base images during build; omit for offline builds
 
 Examples:
   ./rebuild.sh
-  ./rebuild.sh frontend
+  ./rebuild.sh backend --with-runtime
   ./rebuild.sh all --no-cache
+  ./rebuild.sh runtime
 EOF
 }
 
 for arg in "$@"; do
   case "$arg" in
     all)
-      SERVICES=()
+      SERVICES=("backend" "llm-proxy" "nginx")
+      RESTART_SERVICES=("backend" "llm-proxy" "nginx")
+      SERVICE_SELECTION=0
+      ALL_SERVICES=1
+      RUNTIME_ONLY=0
       BUILD_RUNTIME=1
       ;;
-    backend)
-      SERVICES=("backend")
+    backend|llm-proxy|frontend)
+      if [[ "$SERVICE_SELECTION" -eq 0 && "$ALL_SERVICES" -eq 0 ]]; then
+        SERVICES=()
+        SERVICE_SELECTION=1
+      fi
+      if [[ "$arg" == "frontend" ]]; then
+        SERVICES+=("nginx")
+      else
+        SERVICES+=("$arg")
+      fi
+      RESTART_SERVICES=("${SERVICES[@]}")
+      RUNTIME_ONLY=0
+      ;;
+    runtime)
       BUILD_RUNTIME=1
+      if [[ "$SERVICE_SELECTION" -eq 0 && "$ALL_SERVICES" -eq 0 ]]; then
+        SERVICES=()
+        RESTART_SERVICES=()
+        RUNTIME_ONLY=1
+      fi
       ;;
-    llm-proxy)
-      SERVICES=("llm-proxy")
-      BUILD_RUNTIME=0
-      ;;
-    frontend)
-      SERVICES=("nginx")
-      BUILD_RUNTIME=0
+    --with-runtime)
+      BUILD_RUNTIME=1
       ;;
     --skip-runtime)
       BUILD_RUNTIME=0
       ;;
-    --no-cache|nocache)
+    --no-cache)
       NO_CACHE=(--no-cache)
+      ;;
+    --pull)
+      PULL=(--pull)
       ;;
     -h|--help)
       usage
@@ -66,52 +92,52 @@ for arg in "$@"; do
 done
 
 echo "[INFO] Working directory: $(pwd)"
-
-if ! command -v docker >/dev/null 2>&1; then
+command -v docker >/dev/null 2>&1 || {
   echo "[ERROR] docker CLI was not found in PATH." >&2
   exit 1
-fi
-
-if ! docker info >/dev/null 2>&1; then
+}
+docker info >/dev/null 2>&1 || {
   echo "[ERROR] Docker daemon is not running or not reachable." >&2
-  echo "        Start Docker Desktop (or the docker service) and retry." >&2
   exit 1
-fi
+}
+docker compose version >/dev/null 2>&1 || {
+  echo "[ERROR] Docker Compose V2 is required." >&2
+  exit 1
+}
+[[ -f .env ]] || {
+  echo "[ERROR] docker/.env is missing; copy .env.example and configure it." >&2
+  exit 1
+}
+docker compose config --quiet || {
+  echo "[ERROR] Compose configuration is invalid. Check docker/.env." >&2
+  exit 1
+}
 
-if docker compose version >/dev/null 2>&1; then
-  COMPOSE=(docker compose)
-elif command -v docker-compose >/dev/null 2>&1; then
-  COMPOSE=(docker-compose)
-else
-  echo "[ERROR] Neither 'docker compose' nor 'docker-compose' is available." >&2
-  exit 1
-fi
-
-if [[ ! -f .env ]]; then
-  echo "[ERROR] docker/.env is missing." >&2
-  echo "        Create it with DB_*, PLATFORM_ADMIN_TOKEN, PROXY_SIGNING_SECRET, LLM_API_KEY and HTTP_PORT." >&2
-  exit 1
-fi
+RUNTIME_IMAGE="$(awk -F= '/^[[:space:]]*DSH_RUNTIME_IMAGE[[:space:]]*=/{gsub(/[[:space:]"]/, "", $2); print $2}' .env | tail -n1 || true)"
+RUNTIME_IMAGE="${RUNTIME_IMAGE:-dsh-runtime:0.2.2-rc.1}"
 
 if [[ "$BUILD_RUNTIME" -eq 1 ]]; then
   echo
-  echo "[1/4] Building DSH runtime image..."
-  docker build "${NO_CACHE[@]}" -t dsh-runtime:0.2.2-rc.1 ../runtime
+  echo "[1/4] Building DSH runtime image ${RUNTIME_IMAGE}..."
+  docker build "${NO_CACHE[@]}" "${PULL[@]}" -t "$RUNTIME_IMAGE" ../runtime
+fi
+
+if [[ "$RUNTIME_ONLY" -eq 1 ]]; then
+  echo
+  echo "[DONE] Runtime image built: ${RUNTIME_IMAGE}"
+  echo "       Running services were not restarted."
+  exit 0
 fi
 
 echo
-echo "[2/4] Building Docker service images..."
-if [[ ${#SERVICES[@]} -eq 0 ]]; then
-  "${COMPOSE[@]}" build ${NO_CACHE[@]+"${NO_CACHE[@]}"}
-else
-  "${COMPOSE[@]}" build ${NO_CACHE[@]+"${NO_CACHE[@]}"} "${SERVICES[@]}"
-fi
+echo "[2/4] Building app images: ${SERVICES[*]}"
+docker compose build "${NO_CACHE[@]}" "${PULL[@]}" "${SERVICES[@]}"
 
 echo
-echo "[3/4] Recreating containers..."
-"${COMPOSE[@]}" up -d --remove-orphans
+echo "[3/4] Recreating only app services from local images (no build/pull): ${RESTART_SERVICES[*]}"
+docker compose up -d --no-build --pull never --force-recreate "${RESTART_SERVICES[@]}"
 
-PORT="$(awk -F= '/^[[:space:]]*HTTP_PORT[[:space:]]*=/{gsub(/[[:space:]]/, "", $2); print $2}' .env | tail -n1 || true)"
+PORT="$(awk -F= '/^[[:space:]]*HTTP_PORT[[:space:]]*=/{gsub(/[[:space:]"]/, "", $2); print $2}' .env | tail -n1 || true)"
 PORT="${PORT:-80}"
 BASE="http://localhost"
 if [[ "$PORT" != "80" ]]; then
@@ -119,7 +145,7 @@ if [[ "$PORT" != "80" ]]; then
 fi
 
 echo
-echo "[4/4] Waiting for backend health at ${BASE}/api/health ..."
+echo "[4/4] Waiting for app health at ${BASE}/api/health ..."
 if command -v curl >/dev/null 2>&1; then
   HEALTHY=0
   for _ in $(seq 1 40); do
@@ -130,33 +156,26 @@ if command -v curl >/dev/null 2>&1; then
     sleep 3
   done
   if [[ "$HEALTHY" -ne 1 ]]; then
-    echo "[WARN] Backend did not report healthy within 120 seconds." >&2
-    echo "       Inspect logs with: ${COMPOSE[*]} logs --tail=100 backend" >&2
+    echo "[ERROR] App did not report healthy within 120 seconds." >&2
+    docker compose logs --tail=100 "${RESTART_SERVICES[@]}" >&2
+    exit 1
   fi
+  curl -fsS --max-time 5 "${BASE}/" >/dev/null || {
+    echo "[ERROR] Frontend did not respond at ${BASE}/" >&2
+    docker compose logs --tail=100 nginx >&2
+    exit 1
+  }
 else
-  echo "[WARN] curl not found; skipping the health check."
+  echo "[WARN] curl not found; skipped HTTP health checks."
 fi
 
 echo
-echo "[INFO] Checking the page title baked into the nginx image..."
-NGINX_ID="$("${COMPOSE[@]}" ps -q nginx 2>/dev/null || true)"
-if [[ -n "$NGINX_ID" ]]; then
-  TITLE="$(docker exec "$NGINX_ID" sh -c "grep -o '<title>[^<]*</title>' /usr/share/nginx/html/index.html" 2>/dev/null | head -n1 || true)"
-  if [[ -n "$TITLE" ]]; then
-    echo "[INFO] Container title: $TITLE"
-    if [[ "$TITLE" != *"AI-powered"* ]]; then
-      echo "[WARN] The image does not contain the latest frontend build." >&2
-      echo "       Re-run with --no-cache or check the nginx build context." >&2
-    fi
-  else
-    echo "[WARN] Could not read index.html from the nginx container." >&2
-  fi
-else
-  echo "[WARN] nginx container is not running; title check skipped." >&2
-fi
-
+echo "[INFO] Running app services:"
+docker compose ps "${RESTART_SERVICES[@]}"
 echo
-echo "[DONE] Rebuild finished."
+echo "[INFO] Images:"
+docker compose images "${RESTART_SERVICES[@]}"
+echo
+echo "[DONE] Rebuild and restart completed."
 echo "       App:   ${BASE}/"
 echo "       Admin: ${BASE}/admin"
-echo "       Use Ctrl+F5 in the browser to bypass previously cached assets."
