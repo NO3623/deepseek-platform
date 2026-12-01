@@ -15,8 +15,12 @@ frontend/     Vue 三栏工作台 + 管理后台
 llm-proxy/    Messages API 流式转发与平台 Key 注入
 runtime/      DSH 会话容器镜像（node:24 + dsh sdk profile）
 docker/       docker-compose 与 .env 模板
+offline/      内网离线交付包：根目录为 amd64 产物，arm64/ 为 arm64 专用资源
 docs/         DSH 协议调研与设计记录
 ```
+
+内网（含 arm64）部署的镜像构建、导出与导入见
+`docs/development/intranet-offline-deployment-guide.md`，arm64 包细节见 `offline/arm64/README.md`。
 
 ## 快速开始（生产 Docker）
 

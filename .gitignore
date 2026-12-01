@@ -25,3 +25,6 @@ logs/
 *.pid
 data/
 data-dev/
+
+# Offline delivery bundle (large image tars, may contain secrets in .env)
+offline/
